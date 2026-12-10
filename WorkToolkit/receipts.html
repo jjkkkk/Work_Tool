@@ -1,0 +1,13 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>네이버 영수증 모으기</title><link rel="stylesheet" href="style.css">
+<main><h1>네이버 영수증 모으기</h1>
+<p>현재 주문의 통합·개별 영수증을 PDF로 저장합니다. 구매영수증은 제외합니다.</p>
+<div class="toolbar"><button id="auto" class="primary">사업자별 자동 받기</button><button id="single">통합 영수증 받기</button><button id="find">개별 영수증 전체 받기</button><button id="retry" disabled>실패한 항목만 다시 받기</button></div>
+<section class="receipt-progress"><strong id="status" role="status">다운로드 대기 중</strong><p id="counts" aria-live="polite"></p><ul id="liveRows"></ul></section>
+<p>현재 조회 결과에서 다운로드 가능한 영수증 PDF를 모으거나, 저장해 둔 영수증을 여러 개 추가해 한 파일로 합칠 수 있습니다.</p>
+<div class="toolbar"><button id="collect" class="primary" disabled>현재 페이지 영수증 모두 가져오기</button><a class="button" href="https://help.pay.naver.com/faq/content.help?faqId=15634" target="_blank" rel="noopener">네이버 영수증 조회 안내</a></div>
+<p>네이버에서 인쇄로 제공하는 영수증은 <strong>일괄 출력 → PDF로 저장</strong>한 후 아래에 추가하세요. 날짜나 결제수단별로 저장한 PDF도 함께 합칠 수 있습니다.</p>
+<label>저장한 영수증 PDF 추가 (통합·일괄 영수증 여백 자동 보정) <input id="files" type="file" accept=".pdf,application/pdf" multiple></label>
+<ol id="documents"></ol>
+<div class="toolbar"><button id="merge" class="primary" disabled>영수증 합본 PDF 저장</button><a class="button" href="feedback.html" target="_blank">기능 피드백</a></div>
+</main><script src="vendor/pdf-lib.min.js"></script><script src="receipt-source.js"></script><script src="receipt-detail.js"></script><script src="receipt-size.js"></script><script src="receipts.js"></script></html>

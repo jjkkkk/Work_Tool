@@ -1,0 +1,13 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>업무도구</title><link rel="stylesheet" href="style.css">
+<main>
+  <h1>업무도구</h1>
+  <div class="buttons"><button id="crop" class="primary">네이버 주문 자르기</button><button id="receipts">영수증 모으기</button></div>
+  <h2>작업기록</h2><p id="state" role="status">기록 상태 확인 중</p>
+  <div class="buttons"><button id="start" class="primary" disabled>기록 시작</button><button id="mark" disabled>현재 지점 표시</button><button id="stop" disabled>기록 종료</button></div>
+  <div class="buttons"><button id="include" disabled>현재 팝업도 기록</button></div>
+  <label for="note">메모</label><textarea id="note" rows="2" maxlength="4000" placeholder="예: 결재선 지정 → 첨부 → 상신"></textarea>
+  <div class="buttons"><button id="save" class="primary" disabled>기록 JSON 저장</button></div>
+  <details><summary>최근 기록</summary><ol id="events"></ol></details>
+  <p class="sub">버튼과 페이지 이동을 기록합니다. 입력값, 주문번호, 화면 이미지, PDF 원본은 담지 않습니다.</p>
+<button id="shortcuts">단축키 설정</button><button id="reload">업데이트 적용 · 확장 다시 불러오기</button></main><script src="popup.js"></script></html>

@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "업무도구 · 주문·영수증·결재기록",
+  "version": "3.3.3",
+  "description": "네이버 주문 캡처·영수증 합본과 이카운트 결재 작업기록을 한 곳에서 사용합니다.",
+  "permissions": [
+    "downloads",
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "action": {
+    "default_title": "업무도구",
+    "default_popup": "trace/popup.html"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "options_page": "feedback.html",
+  "host_permissions": [
+    "https://*.pay.naver.com/*",
+    "https://*.shopping.naver.com/*",
+    "https://*.ecount.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.pay.naver.com/*",
+        "https://*.shopping.naver.com/*",
+        "https://*.ecount.com/*"
+      ],
+      "js": [
+        "trace/shared.js",
+        "trace/content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "commands": {
+    "select-region": {
+      "description": "주문내역 상품 영역 직접 추가"
+    },
+    "crop-orders": {
+      "description": "네이버 주문 자르기"
+    },
+    "collect-receipts": {
+      "description": "영수증 모으기 · 열린 주문 PNG/PDF 일괄 저장"
+    }
+  },
+  "optional_host_permissions": [
+    "<all_urls>"
+  ]
+}

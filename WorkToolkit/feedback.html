@@ -1,0 +1,12 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>기능 피드백</title><link rel="stylesheet" href="style.css"><main><h1>기능 피드백</h1>
+<p>다음 버전에 원하는 동작을 선택하세요. 내보내는 파일에는 기능별 선택과 메모가 담깁니다.</p>
+<section><h2>PDF 페이지 피드백</h2>
+<p>결과 PDF를 추가하고 페이지별로 불필요한 부분을 표시하세요. 결과에서 빠진 페이지가 들어 있는 PDF도 예시로 추가할 수 있습니다.</p>
+<label>결과 또는 예시 PDF 추가 <input id="feedbackFiles" type="file" accept=".pdf,application/pdf" multiple></label>
+<p id="feedbackStatus" role="status"></p>
+<div id="feedbackDocuments"></div>
+<label>빠진 페이지나 더 포함할 내용 <textarea id="missingNote" rows="3" placeholder="예: 결제상세의 통합카드영수증 페이지도 필요"></textarea></label>
+<div class="toolbar"><button id="exportPackage" disabled>PDF와 피드백 ZIP 내보내기</button></div>
+<p><small>PDF는 이 화면에서 열립니다. ZIP을 내보내면 추가한 PDF 원본과 선택 내용이 담깁니다.</small></p></section>
+<h2>기능별 피드백</h2><button id="export" class="primary">피드백 JSON 내보내기</button><div id="rows"></div></main><script src="vendor/pdf-lib.min.js"></script><script src="zip.js"></script><script src="feedback.js"></script></html>
