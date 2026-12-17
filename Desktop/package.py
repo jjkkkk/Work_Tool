@@ -1,7 +1,6 @@
 """Build the portable Windows distribution with CPython, wx and Zig."""
 import hashlib
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path

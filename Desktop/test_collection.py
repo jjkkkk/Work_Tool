@@ -13,7 +13,13 @@ from browser import Browser
 
 
 class Collection(unittest.TestCase):
-    def test_multi(self):
+    def test_http(self):
+        self.collect(True)
+
+    def test_generated(self):
+        self.collect(False)
+
+    def collect(self,http):
         with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw, ThreadPoolExecutor(1) as worker:
             root=Path(folder)
             web=Browser(dict(browser='Chrome',folder=folder,aliases='활동=과학'),lambda path:None)
@@ -44,6 +50,8 @@ class Collection(unittest.TestCase):
                     body="""주문상세<p>주문번호 1234567890</p><a href="/one/card" target="_blank">카드영수증</a>
                     <a href="/two/card" target="_blank">카드영수증</a>
                     <a href="/integrated/card" target="_blank">통합카드영수증</a>"""
+                if http and url.endswith('/card'):
+                    body=body.replace('data:application/pdf;base64,'+encoded,'/ref2.pdf')
                 route.fulfill(content_type='text/html; charset=utf-8',body=body)
             context.route('**/*',serve)
             first=context.pages[0]

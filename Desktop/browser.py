@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import urlopen
-from tempfile import TemporaryDirectory
 import websocket
 from PIL import Image
 from pypdf import PdfReader
@@ -20,7 +19,11 @@ if not SCRIPTS.exists():
 
 def script(file, name):
     source = (SCRIPTS / file).read_text(encoding='utf8')
-    return 'function ' + name + source.split('function ' + name, 1)[1].split('\n}', 1)[0] + '\n}'
+    code='function ' + name + source.split('function ' + name, 1)[1].split('\n}', 1)[0] + '\n}'
+    if name=='collectReceiptPdf':
+        code=code.replace("(el.textContent||'').replace(/\\s/g,'')==='PDF로저장'",
+                          r"/^(PDF로저장|PDF다운로드|PDF저장)$/i.test((el.textContent||'').replace(/\s/g,''))")
+    return code
 
 
 def wait(get, seconds=10):
@@ -41,10 +44,9 @@ def host(url, domain):
 class Page:
     def __init__(self, info):
         self.info = info
-        self.connection = None
 
     def call(self, method, **params):
-        ws = self.connection or websocket.create_connection(self.info['webSocketDebuggerUrl'], timeout=45, suppress_origin=True)
+        ws = websocket.create_connection(self.info['webSocketDebuggerUrl'], timeout=45, suppress_origin=True)
         try:
             ws.send(json.dumps(dict(id=1, method=method, params=params)))
             while True:
@@ -54,8 +56,7 @@ class Page:
                         raise RuntimeError('브라우저 명령 실패')
                     return msg['result']
         finally:
-            if self.connection is None:
-                ws.close()
+            ws.close()
 
     def js(self, expr):
         result = self.call('Runtime.evaluate', expression=expr, awaitPromise=True, returnByValue=True, userGesture=True)
@@ -227,22 +228,14 @@ class Browser:
             try:
                 target=self.detail(menu,row['href'])
                 path=self.folder/number/f"{number}_{'통합' if mode=='통합' else '개별'}영수증{i:02}.pdf"
-                with TemporaryDirectory() as tmp:
-                    target.connection=websocket.create_connection(target.info['webSocketDebuggerUrl'],timeout=45,suppress_origin=True)
-                    try:
-                        target.call('Browser.setDownloadBehavior',behavior='allow',downloadPath=tmp)
-                        target.js(r"""[...document.querySelectorAll('a,button,[role=button]')].find(
-                            el=>/^(PDF로저장|PDF다운로드|PDF저장)$/i.test(el.innerText.replace(/\s/g,''))).click()""")
-                        pdf=wait(lambda:next(Path(tmp).glob('*.pdf'),None),45)
-                        if not PdfReader(pdf).pages:
-                            raise ValueError('빈 영수증')
-                        self.report(self.save_once(key,path,pdf.read_bytes))
-                    finally:
-                        try:
-                            target.call('Browser.setDownloadBehavior',behavior='default')
-                        finally:
-                            target.connection.close()
-                            target.connection=None
+                helper=script('receipt-detail.js','collectReceiptPdf')
+                result=target.js('(async '+helper+')()')
+                if not result.get('base64'):
+                    raise ValueError('원본 PDF를 확인할 수 없습니다.')
+                data=base64.b64decode(result['base64'],validate=True)
+                if not PdfReader(io.BytesIO(data)).pages:
+                    raise ValueError('빈 영수증')
+                self.report(self.save_once(key,path,lambda:data))
                 if target.new:
                     target.call('Page.close')
             except Exception:
