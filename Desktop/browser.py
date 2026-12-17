@@ -1,0 +1,329 @@
+import base64
+import io
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+from tempfile import TemporaryDirectory
+import websocket
+from PIL import Image
+from pypdf import PdfReader
+from documents import ROOT, publish, title, merge, safe
+
+SCRIPTS = Path(__file__).parent / 'scripts'
+if not SCRIPTS.exists():
+    SCRIPTS = Path(__file__).parent.parent / 'WorkToolkit'
+
+
+def script(file, name):
+    source = (SCRIPTS / file).read_text(encoding='utf8')
+    return 'function ' + name + source.split('function ' + name, 1)[1].split('\n}', 1)[0] + '\n}'
+
+
+def wait(get, seconds=10):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        result = get()
+        if result:
+            return result
+        time.sleep(.25)
+    raise TimeoutError('화면이나 파일이 준비되지 않았습니다.')
+
+
+def host(url, domain):
+    parts = urlsplit(url)
+    return parts.scheme == 'https' and (parts.hostname == domain or (parts.hostname or '').endswith('.' + domain))
+
+
+class Page:
+    def __init__(self, info):
+        self.info = info
+
+    def call(self, method, **params):
+        ws = websocket.create_connection(self.info['webSocketDebuggerUrl'], timeout=45, suppress_origin=True)
+        try:
+            ws.send(json.dumps(dict(id=1, method=method, params=params)))
+            while True:
+                msg = json.loads(ws.recv())
+                if msg.get('id') == 1:
+                    if 'error' in msg:
+                        raise RuntimeError('브라우저 명령 실패')
+                    return msg['result']
+        finally:
+            ws.close()
+
+    def js(self, expr):
+        result = self.call('Runtime.evaluate', expression=expr, awaitPromise=True, returnByValue=True, userGesture=True)
+        if 'exceptionDetails' in result:
+            raise RuntimeError('화면이 변경되었습니다. 다시 시도하세요.')
+        return result['result'].get('value')
+
+    def pdf(self):
+        return base64.b64decode(self.call('Page.printToPDF', printBackground=True, paperWidth=8.27, paperHeight=11.69)['data'])
+
+    def capture(self, index, parts):
+        sections = []
+        for part in range(parts):
+            rect = self.js(f"""(()=>{{
+              const state=window.__naverOrderCropCapture;
+              const r=state.measure({index},{part});
+              if(r)state.hideOverlays({index},{part});
+              return r;
+            }})()""")
+            if not rect:
+                continue
+            x, y = rect['x'], rect['y']
+            width, height = rect['right']-x, rect['bottom']-y
+            if not 0 < width * height < 40000000:
+                raise ValueError('상품 크기 초과')
+            for offset in range(0, height, 3000):
+                clip = dict(x=x, y=y+offset, width=width, height=min(3000,height-offset), scale=1)
+                raw = self.call('Page.captureScreenshot', format='png', clip=clip, captureBeyondViewport=True)
+                sections.append(Image.open(io.BytesIO(base64.b64decode(raw['data']))).convert('RGB'))
+        if not sections:
+            raise ValueError('상품 영역 없음')
+        output = Image.new('RGB',(max(s.width for s in sections),sum(s.height for s in sections)),'white')
+        y = 0
+        for section in sections:
+            output.paste(section,(0,y))
+            y += section.height
+        data = io.BytesIO()
+        output.save(data,format='PNG')
+        return data.getvalue()
+
+
+class Browser:
+    def __init__(self, config, report):
+        self.config = config
+        self.folder = Path(config['folder'])
+        self.report = report
+        self.profile = ROOT / config['browser']
+        self.completed = {}
+        self.errors = []
+
+    def endpoint(self):
+        port = int((self.profile / 'DevToolsActivePort').read_text().splitlines()[0])
+        return f'http://127.0.0.1:{port}'
+
+    def pages(self, domain=None):
+        with urlopen(self.endpoint()+'/json/list', timeout=3) as stream:
+            return [Page(t) for t in json.load(stream) if t['type']=='page' and
+                    (not domain or host(t['url'],domain))]
+
+    def launch(self, url):
+        paths = {'Chrome':'Google/Chrome/Application/chrome.exe','Whale':'Naver/Naver Whale/Application/whale.exe',
+                 'Edge':'Microsoft/Edge/Application/msedge.exe'}
+        for key in ('ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA'):
+            exe = Path(os.getenv(key,''))/paths[self.config['browser']]
+            if exe.is_file():
+                subprocess.Popen([str(exe),'--user-data-dir='+str(self.profile),'--remote-debugging-port=0',
+                                  '--no-first-run','--no-default-browser-check',url])
+                return
+        raise ValueError('설정에서 설치된 브라우저를 선택하세요.')
+
+    def save_once(self, key, dest, produce):
+        if key not in self.completed or not self.completed[key].is_file():
+            self.completed[key] = publish(dest, produce())
+        return self.completed[key]
+
+    def images(self, page, number, cart=False):
+        seen = set()
+        source = (SCRIPTS/'capture-page.js').read_text(encoding='utf8')
+        origin = page.js('scrollY')
+        expected = None
+        page.call('Page.bringToFront')
+        try:
+            initial_pass = cart and origin > 0
+            for step in range(500):
+                info = page.js(source)
+                if info.get('expected') is not None:
+                    expected = info['expected']
+                for index in range(info['count']):
+                    item = info['keys'][index] if cart else index
+                    if item in seen:
+                        continue
+                    seen.add(item)
+                    dest = self.folder / number / f'{number}_상품{len(seen):02}.png'
+                    try:
+                        path = self.save_once((number,item),dest,lambda:page.capture(index,info['sectionCount']))
+                        self.report(path)
+                    except Exception:
+                        self.errors.append('상품 사진 '+str(len(seen)))
+                page.js('window.__naverOrderCropCapture?.restore()')
+                if not cart or (expected and len(seen)==expected):
+                    break
+                if initial_pass:
+                    page.js('window.scrollTo(0,0)')
+                    time.sleep(.45)
+                    initial_pass=False
+                    continue
+                if info['y'] >= info['bottom']-1:
+                    break
+                page.js(f"window.scrollTo(0,{info['y']+info['step']})")
+                time.sleep(.45)
+            if not seen or (expected is not None and expected!=len(seen)):
+                raise ValueError(f'상품 감지 {len(seen)}건 · 선택 수 확인 필요')
+        finally:
+            page.js(f'window.__naverOrderCropCapture?.restore();window.scrollTo(0,{origin})')
+
+    def cart(self):
+        pages=[p for p in self.pages('naver.com') if 'cart' in p.info['url'].lower() and host(p.info['url'],'shopping.naver.com')]
+        if not pages:
+            raise ValueError('업무 브라우저에서 장바구니를 열어 주세요.')
+        self.images(pages[0], '장바구니_'+self.session, True)
+
+    def menu(self, page):
+        inspect=script('receipt-detail.js','inspectReceiptMenu')
+        def find():
+            for target in [page]+[t for t in self.pages('pay.naver.com') if t.info.get('openerId')==page.info['id']]:
+                rows=target.js('('+inspect+')()')
+                if any(r['kind'] in ('integrated','card') for r in rows):
+                    return target,rows
+        result=find()
+        if result:
+            return result
+        page.js('('+script('receipt-detail.js','openReceiptMenu')+')()')
+        return wait(find)
+
+    def detail(self, menu, href):
+        before={p.info['id'] for p in self.pages()}
+        clicked=menu.js("""(href=>{const a=[...document.links].find(a=>a.href===href);
+          if(!a)return false;a.click();return true})("""+json.dumps(href)+')')
+        if not clicked:
+            raise ValueError('영수증 링크 없음')
+        target=wait(lambda:next((p for p in self.pages('pay.naver.com') if p.info['url']==href and
+                                  (p.info['id'] not in before or p.info['id']==menu.info['id'])),None))
+        target.new=target.info['id'] not in before
+        wait(lambda:target.js("document.readyState==='complete' && document.body.innerText.includes('PDF')"))
+        return target
+
+    def receipt(self, page, number, mode):
+        menu,rows=self.menu(page)
+        cards=[r for r in rows if r['kind']=='card']
+        combined=[r for r in rows if r['kind']=='integrated']
+        if mode=='자동' and len(combined)==1 and cards:
+            ids=[]
+            for row in cards:
+                target=self.detail(menu,row['href'])
+                try:
+                    ids.append(target.js('('+script('receipts.js','readSellerNumber')+')()'))
+                finally:
+                    if target.new:
+                        target.call('Page.close')
+            mode='통합' if all(ids) and len(set(ids))==1 else '개별'
+        queue=combined if mode=='통합' else cards
+        if not queue:
+            raise ValueError('영수증 목록을 확인하세요.')
+        for i,row in enumerate(queue,1):
+            key=(number,row['href'])
+            if key in self.completed and self.completed[key].exists():
+                continue
+            try:
+                target=self.detail(menu,row['href'])
+                path=self.folder/number/f"{number}_{'통합' if mode=='통합' else '개별'}영수증{i:02}.pdf"
+                with TemporaryDirectory() as tmp:
+                    target.call('Browser.setDownloadBehavior',behavior='allow',downloadPath=tmp)
+                    try:
+                        target.js(r"""[...document.querySelectorAll('a,button,[role=button]')].find(
+                            el=>/^(PDF로저장|PDF다운로드|PDF저장)$/i.test(el.innerText.replace(/\s/g,''))).click()""")
+                        pdf=wait(lambda:next(Path(tmp).glob('*.pdf'),None),45)
+                        if not PdfReader(pdf).pages:
+                            raise ValueError('빈 영수증')
+                        self.report(self.save_once(key,path,pdf.read_bytes))
+                    finally:
+                        target.call('Browser.setDownloadBehavior',behavior='default')
+                if target.new:
+                    target.call('Page.close')
+            except Exception:
+                self.errors.append(f'영수증 {i}')
+
+    def orders(self, mode):
+        seen=set()
+        for page in self.pages('naver.com'):
+            number=page.js('('+script('batch.js','identify')+')()')
+            if not number or number in seen:
+                continue
+            seen.add(number)
+            if mode=='함께':
+                try:
+                    self.images(page,number)
+                except Exception:
+                    self.errors.append('주문 사진')
+            try:
+                self.receipt(page,number,'자동' if mode=='함께' else mode)
+            except Exception:
+                self.errors.append('영수증 목록')
+        if not seen:
+            raise ValueError('업무 브라우저에서 주문상세를 열어 주세요.')
+
+    def expenses(self):
+        count=0
+        for page in self.pages('ecount.com'):
+            meta=page.js(r"""(()=>{
+              const t=document.body.innerText;
+              if(!/지\s*출\s*결\s*의\s*서/.test(t)||!t.includes('제목'))return null;
+              const id=t.match(/(?:문서번호|결의번호|전표번호|지결서)\s*[:：]?\s*([\d./-]{6,24})/);
+              const name=t.match(/제목[\s\u200b:：]*([^\n]+)/);
+              return [id?.[1]||'',name?.[1]||document.title];
+            })()""")
+            if not meta:
+                continue
+            count+=1
+            name=title(meta[0] or self.session+'-'+str(count),meta[1],self.config['aliases'])
+            key=('결의',page.info['id'],name)
+            if key in self.completed:
+                continue
+            directory=self.folder/name/'원본'
+            files=[]
+            def collect(target, label):
+                target.call('Page.bringToFront')
+                path=self.save_once((key,label),directory/(label+'.pdf'),target.pdf)
+                files.append(path)
+                self.report(path)
+                links=target.js(r"""[...document.links].filter(a=>a.getClientRects().length &&
+                  /\.pdf(\b|$)/i.test(a.innerText+' '+a.title+' '+a.href)).map(a=>a.href)""")
+                for i,url in enumerate(dict.fromkeys(links),1):
+                    if not host(url,'ecount.com'):
+                        continue
+                    def download():
+                        encoded=target.js("""(async url=>{
+                          const r=await fetch(url,{credentials:'same-origin',redirect:'error'});
+                          if(!r.ok)throw Error();
+                          const blob=await r.blob();
+                          if(blob.size>50000000)throw Error();
+                          return await new Promise((resolve,reject)=>{
+                            const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);
+                            reader.onerror=reject;reader.readAsDataURL(blob);
+                          })
+                        })("""+json.dumps(url)+')')
+                        data=base64.b64decode(encoded)
+                        if not PdfReader(io.BytesIO(data)).pages:
+                            raise ValueError('빈 첨부')
+                        return data
+                    path=self.save_once((key,label,url),directory/f'{label}_첨부{i}.pdf',download)
+                    files.append(path)
+                    self.report(path)
+            try:
+                collect(page,'지출결의서')
+                reference=page.js("""(()=>{
+                  const links=[...document.links].filter(a=>a.getClientRects().length &&
+                    /참조기안서|참조기안|품의결재문서/.test(a.closest('tr')?.innerText||a.parentElement.innerText));
+                  return links.length===1?links[0].href:'';
+                })()""")
+                if not host(reference,'ecount.com'):
+                    raise ValueError('참조 기안 확인 필요')
+                ref_id=page.call('Target.createTarget',url=reference)['targetId']
+                ref=wait(lambda:next((p for p in self.pages('ecount.com') if p.info['id']==ref_id),None))
+                wait(lambda:ref.js("document.readyState==='complete' && document.body.innerText.includes('제목')"))
+                collect(ref,'참조기안서')
+                if len(files)!=4 or '첨부' not in files[1].stem or '첨부' not in files[3].stem:
+                    raise ValueError('첨부 수 확인 필요')
+                self.completed[key]=merge(files,self.folder/name/(name+'.pdf'))
+                ref.call('Page.close')
+            except Exception:
+                self.errors.append(f'결의서 {count} · 참조 문서와 첨부를 확인해 주세요.')
+        if not count:
+            raise ValueError('업무 브라우저에서 지출결의서를 열어 주세요.')
