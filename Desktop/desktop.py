@@ -147,6 +147,8 @@ class Main(wx.Frame):
         self.Bind(wx.EVT_HOTKEY,self.hotkey)
         self.Bind(wx.EVT_CLOSE,self.close)
         self.register()
+        if os.getenv('WORKTOOLKIT_SMOKE')=='1':
+            wx.CallLater(1200,self.Close)
         self.Centre()
         self.Show()
         logging.info('시작')

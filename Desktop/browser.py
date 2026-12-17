@@ -41,9 +41,10 @@ def host(url, domain):
 class Page:
     def __init__(self, info):
         self.info = info
+        self.connection = None
 
     def call(self, method, **params):
-        ws = websocket.create_connection(self.info['webSocketDebuggerUrl'], timeout=45, suppress_origin=True)
+        ws = self.connection or websocket.create_connection(self.info['webSocketDebuggerUrl'], timeout=45, suppress_origin=True)
         try:
             ws.send(json.dumps(dict(id=1, method=method, params=params)))
             while True:
@@ -53,7 +54,8 @@ class Page:
                         raise RuntimeError('브라우저 명령 실패')
                     return msg['result']
         finally:
-            ws.close()
+            if self.connection is None:
+                ws.close()
 
     def js(self, expr):
         result = self.call('Runtime.evaluate', expression=expr, awaitPromise=True, returnByValue=True, userGesture=True)
@@ -171,6 +173,7 @@ class Browser:
 
     def cart(self):
         pages=[p for p in self.pages('naver.com') if 'cart' in p.info['url'].lower() and host(p.info['url'],'shopping.naver.com')]
+        pages.sort(key=lambda p:not p.js("document.visibilityState==='visible'"))
         if not pages:
             raise ValueError('업무 브라우저에서 장바구니를 열어 주세요.')
         self.images(pages[0], '장바구니_'+self.session, True)
@@ -225,8 +228,9 @@ class Browser:
                 target=self.detail(menu,row['href'])
                 path=self.folder/number/f"{number}_{'통합' if mode=='통합' else '개별'}영수증{i:02}.pdf"
                 with TemporaryDirectory() as tmp:
-                    target.call('Browser.setDownloadBehavior',behavior='allow',downloadPath=tmp)
+                    target.connection=websocket.create_connection(target.info['webSocketDebuggerUrl'],timeout=45,suppress_origin=True)
                     try:
+                        target.call('Browser.setDownloadBehavior',behavior='allow',downloadPath=tmp)
                         target.js(r"""[...document.querySelectorAll('a,button,[role=button]')].find(
                             el=>/^(PDF로저장|PDF다운로드|PDF저장)$/i.test(el.innerText.replace(/\s/g,''))).click()""")
                         pdf=wait(lambda:next(Path(tmp).glob('*.pdf'),None),45)
@@ -234,7 +238,11 @@ class Browser:
                             raise ValueError('빈 영수증')
                         self.report(self.save_once(key,path,pdf.read_bytes))
                     finally:
-                        target.call('Browser.setDownloadBehavior',behavior='default')
+                        try:
+                            target.call('Browser.setDownloadBehavior',behavior='default')
+                        finally:
+                            target.connection.close()
+                            target.connection=None
                 if target.new:
                     target.call('Page.close')
             except Exception:
@@ -310,7 +318,7 @@ class Browser:
                 collect(page,'지출결의서')
                 reference=page.js("""(()=>{
                   const links=[...document.links].filter(a=>a.getClientRects().length &&
-                    /참조기안서|참조기안|품의결재문서/.test(a.closest('tr')?.innerText||a.parentElement.innerText));
+                    /참조기안서|참조기안|품의결재문서/.test(a.closest('tr,p,li')?.innerText||a.innerText));
                   return links.length===1?links[0].href:'';
                 })()""")
                 if not host(reference,'ecount.com'):
@@ -322,6 +330,7 @@ class Browser:
                 if len(files)!=4 or '첨부' not in files[1].stem or '첨부' not in files[3].stem:
                     raise ValueError('첨부 수 확인 필요')
                 self.completed[key]=merge(files,self.folder/name/(name+'.pdf'))
+                self.report(self.completed[key])
                 ref.call('Page.close')
             except Exception:
                 self.errors.append(f'결의서 {count} · 참조 문서와 첨부를 확인해 주세요.')

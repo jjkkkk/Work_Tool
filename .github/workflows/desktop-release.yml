@@ -1,7 +1,5 @@
 name: WorkToolkit Desktop package
 on:
-  push:
-    tags: ['desktop-v1.0.0']
   workflow_dispatch:
 permissions:
   contents: write
@@ -9,8 +7,8 @@ jobs:
   package:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Build and verify
@@ -23,9 +21,13 @@ jobs:
           Expand-Archive build/WorkToolkitDesktop-1.0.0-win64.zip unpacked
           unpacked/runtime/python.exe -c "import wx, documents, browser, update; print(wx.version())"
           if ($LASTEXITCODE) { exit 1 }
+          $env:WORKTOOLKIT_SMOKE = '1'
+          unpacked/runtime/python.exe unpacked/runtime/desktop.py
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item Env:WORKTOOLKIT_SMOKE
           $app = Start-Process -PassThru unpacked/WorkToolkit.exe
           Start-Sleep 10
-          if (!(Get-Process pythonw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*unpacked*' })) { throw 'Startup failed' }
+          if (!(Get-Process pythonw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*unpacked*' -and $_.MainWindowTitle -like '*WorkToolkit Desktop*' })) { throw 'Startup failed' }
       - name: Upload to desktop release
         env:
           GH_TOKEN: ${{ github.token }}
