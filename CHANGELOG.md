@@ -1,5 +1,6 @@
 # WorkToolkit 변경 내역
 
+- [Desktop 1.0.0](https://github.com/jjkkkk/Work_Tool/releases/tag/desktop-v1.0.0) — Windows 독립 실행판 첫 배포. 네이버 선택 상품·주문 PNG와 사업자별 영수증, 이카운트 문서 일괄 수집, 약칭, PDF 책갈피와 설정 복구 지원.
 - [3.3.3](https://github.com/jjkkkk/dinky-wonky-tool/releases/tag/v3.3.3) — 장바구니를 화면별로 탐색하고 중복을 제거한 뒤 원래 위치로 복원.
 - 3.3.2 — 상품 선택 버튼과 주문하기 표시 수 대조.
 - 3.3.1 — 장바구니 선택 버튼 인식 개선.
