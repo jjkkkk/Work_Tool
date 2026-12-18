@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 ROOT = Path(os.getenv("LOCALAPPDATA", Path.home())) / "WorkToolkitDesktop"
 ROOT.mkdir(parents=True, exist_ok=True)
 SETTINGS = ROOT / "settings.json"
@@ -75,10 +75,26 @@ def publish(path, data):
         temp.unlink(missing_ok=True)
 
 
-def merge(files, dest, margin=10, labels=None):
+def merge(files, dest, margin=10, labels=None, scale=100):
     if not files or not 0 <= margin <= 60:
         raise ValueError('파일과 여백을 확인하세요.')
     writer = PdfWriter()
+    if not 40 <= scale <= 100:
+        raise ValueError('이미지 크기를 확인하세요.')
+    pad = round(margin * 200 / 25.4)
+    sheet = group = None
+    marks = []
+    def flush():
+        nonlocal sheet
+        if sheet is None:
+            return
+        stream = io.BytesIO()
+        sheet.save(stream, 'PDF', resolution=200, quality=96)
+        writer.add_page(PdfReader(stream).pages[0])
+        for label in marks:
+            writer.add_outline_item(label,len(writer.pages)-1)
+        marks.clear()
+        sheet = None
     seen = set()
     for i, path in enumerate(files):
         data = path.read_bytes()
@@ -87,25 +103,33 @@ def merge(files, dest, margin=10, labels=None):
             raise ValueError('내용이 같은 파일이 있습니다.')
         seen.add(digest)
         if path.suffix.lower() != '.pdf':
+            # Only combine consecutive product captures from one order.
+            match = re.fullmatch(r'(.+)_상품[0-9]+(?: ?[(][0-9]+[)])?',path.stem)
+            key = (path.parent,match[1]) if match else i
             with Image.open(io.BytesIO(data)) as image:
-                page = Image.new('RGB', (1654, 2339), 'white')
-                pad = round(margin * 200 / 25.4)
-                scaled = ImageOps.contain(image, (page.width-2*pad, page.height-2*pad))
-                page.paste(scaled, ((page.width-scaled.width)//2, pad))
-                stream = io.BytesIO()
-                page.save(stream, 'PDF', resolution=200, quality=96)
-                data = stream.getvalue()
+                scaled = ImageOps.contain(image, (round((1654-2*pad)*scale/100),2339-2*pad))
+                if sheet is not None and (group != key or y+scaled.height > 2339-pad):
+                    flush()
+                if sheet is None:
+                    sheet = Image.new('RGB',(1654,2339),'white')
+                    y,group = pad,key
+                sheet.paste(scaled, ((1654-scaled.width)//2,y))
+                y += scaled.height+16
+                marks.append(labels[i] if labels else path.stem)
+            continue
+        flush()
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted or not len(reader.pages):
             raise ValueError('잠긴 문서 또는 빈 문서입니다.')
         writer.append(reader, outline_item=labels[i] if labels else path.stem, import_outline=False)
+    flush()
     out = io.BytesIO()
     writer.write(out)
     out.seek(0)
     check = PdfReader(out)
     if len(check.pages) != len(writer.pages) or len(check.outline) != len(files):
         raise ValueError('병합 검증 실패')
-    return publish(dest, out.getvalue())
+    return out.getvalue() if dest is None else publish(dest, out.getvalue())
 
 
 def archive(files, dest):

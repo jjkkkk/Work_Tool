@@ -18,7 +18,7 @@ jobs:
           $env:ZIG = python -c "import pathlib,ziglang;print(pathlib.Path(ziglang.__file__).parent/'zig.exe')"
           python Desktop/package.py build
           if ($LASTEXITCODE) { exit 1 }
-          Expand-Archive build/WorkToolkitDesktop-1.0.0-win64.zip unpacked
+          Expand-Archive build/WorkToolkitDesktop-1.0.1-win64.zip unpacked
           unpacked/runtime/python.exe -c "import wx, documents, browser, update; print(wx.version())"
           if ($LASTEXITCODE) { exit 1 }
           $env:WORKTOOLKIT_SMOKE = '1'
@@ -31,4 +31,4 @@ jobs:
       - name: Upload to desktop release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload desktop-v1.0.0 build/WorkToolkitDesktop-1.0.0-win64.zip --clobber
+        run: gh release upload desktop-v1.0.1 build/WorkToolkitDesktop-1.0.1-win64.zip --clobber

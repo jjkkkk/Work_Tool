@@ -10,10 +10,13 @@ from datetime import datetime
 root = Path(os.environ['LOCALAPPDATA']) / 'WorkToolkitDesktop'
 root.mkdir(parents=True,exist_ok=True)
 log = root/'desktop.log'
-logging.basicConfig(level=logging.INFO,format='%(asctime)s 1.0.0 %(message)s',
+logging.basicConfig(level=logging.INFO,format='%(asctime)s 1.0.1 %(message)s',
                     handlers=[RotatingFileHandler(log,maxBytes=250000,backupCount=2,encoding='utf8')])
 
 def uncaught(kind, value, tb):
+    if os.getenv("WORKTOOLKIT_SMOKE")=="1":
+        traceback.print_exception(kind,value,tb)
+        os._exit(3)
     import ctypes
     logging.error('예외 %s %s',kind.__name__,traceback.extract_tb(tb)[-1].lineno)
     ctypes.windll.user32.MessageBoxW(0,'실행 오류 · '+kind.__name__+' · 작업기록을 확인하세요.','WorkToolkit',16)
@@ -77,6 +80,113 @@ class Region(wx.Frame):
         self.Destroy()
         if abs(x-a)>4 and abs(y-b)>4:
             self.save(self.image.crop(box))
+
+
+class PdfPreview(wx.Dialog):
+    def __init__(self, owner, files, margin):
+        super().__init__(owner,title='PDF 미리보기 · 원본 파일은 유지됩니다',style=wx.DEFAULT_DIALOG_STYLE|wx.RESIZE_BORDER)
+        self.files=files.copy()
+        self.index=0
+        self.data=None
+        outer=wx.BoxSizer(wx.HORIZONTAL)
+        left=wx.BoxSizer(wx.VERTICAL)
+        outer.Add(left,1,wx.EXPAND|wx.ALL,10)
+        self.items=wx.ListBox(self,choices=[p.name for p in files],size=(310,180),style=wx.LB_HSCROLL)
+        self.items.SetSelection(0)
+        left.Add(self.items,1,wx.EXPAND)
+        def row():
+            line=wx.BoxSizer(wx.HORIZONTAL)
+            left.Add(line,0,wx.TOP,8)
+            return line
+        def button(line,name,action):
+            b=wx.Button(self,label=name)
+            b.Bind(wx.EVT_BUTTON,lambda e:action())
+            line.Add(b,0,wx.RIGHT,4)
+        line=row()
+        button(line,'위로',lambda:self.edit(-1))
+        button(line,'아래로',lambda:self.edit(1))
+        button(line,'목록에서 삭제',lambda:self.edit(0))
+        def spin(name,lo,hi,value):
+            line=row()
+            line.Add(wx.StaticText(self,label=name),0,wx.ALIGN_CENTER_VERTICAL|wx.RIGHT,8)
+            control=wx.SpinCtrl(self,min=lo,max=hi,initial=value)
+            line.Add(control)
+            control.Bind(wx.EVT_TEXT,self.changed)
+            return control
+        self.margin=spin('이미지 여백 (mm)',0,60,margin)
+        self.scale=spin('이미지 너비 (%)',40,100,100)
+        self.status=wx.StaticText(self,label='준비 중',size=(310,45))
+        left.Add(self.status,0,wx.TOP,10)
+        line=row()
+        button(line,'이전 쪽',lambda:self.render(-1))
+        button(line,'다음 쪽',lambda:self.render(1))
+        button(line,'새로 고침',self.rebuild)
+        self.ok=wx.Button(self,wx.ID_OK,'PDF 저장')
+        line=row()
+        line.Add(self.ok)
+        line.Add(wx.Button(self,wx.ID_CANCEL,'취소'))
+        h=max(280,min(640,wx.GetClientDisplayRect().height-155))
+        self.view=wx.StaticBitmap(self,size=(int(h*.71),h))
+        outer.Add(self.view,0,wx.ALL|wx.ALIGN_CENTER_VERTICAL,10)
+        self.SetSizerAndFit(outer)
+        self.timer=wx.Timer(self)
+        self.Bind(wx.EVT_TIMER,lambda e:self.rebuild(),self.timer)
+        self.rebuild()
+
+    def changed(self,event):
+        self.ok.Disable()
+        self.timer.StartOnce(400)
+
+    def edit(self,step):
+        i=self.items.GetSelection()
+        j=i+step
+        if i<0 or not 0<=j<len(self.files):
+            return
+        if step:
+            self.files[i],self.files[j]=self.files[j],self.files[i]
+        elif len(self.files)>1:
+            self.files.pop(i)
+        else:
+            return
+        self.items.Set([p.name for p in self.files])
+        self.items.SetSelection(min(j,len(self.files)-1))
+        self.rebuild()
+
+    def rebuild(self):
+        self.timer.Stop()
+        self.ok.Disable()
+        self.data=None
+        try:
+            cursor=wx.BusyCursor()
+            try:
+                self.data=merge(self.files,None,self.margin.GetValue(),scale=self.scale.GetValue())
+                self.render(0)
+            finally:
+                del cursor
+        except Exception as exc:
+            if os.getenv("WORKTOOLKIT_SMOKE")=="1":
+                raise
+            logging.warning('미리보기 생성 %s',type(exc).__name__)
+            self.view.SetBitmap(wx.NullBitmap)
+            self.status.SetLabel(str(exc) if type(exc)==ValueError else '파일 손상 및 읽기 권한을 확인하세요.')
+
+    def render(self,delta):
+        if not self.data:
+            return
+        import pypdfium2 as pdf
+        doc=pdf.PdfDocument(self.data)
+        try:
+            self.index=max(0,min(len(doc)-1,self.index+delta))
+            page=doc[self.index]
+            w,h=page.get_size()
+            bitmap=page.render(scale=min(self.view.Size.width/w,self.view.Size.height/h))
+            img=bitmap.to_pil().convert('RGB')
+            self.view.SetBitmap(wx.Bitmap.FromBuffer(*img.size,img.tobytes()))
+            self.status.SetLabel(f'현재 {self.index+1} / 총 {len(doc)}쪽 · 원본 {len(self.files)}개')
+            if not self.timer.IsRunning():
+                self.ok.Enable()
+        finally:
+            doc.close()
 
 
 class Main(wx.Frame):
@@ -148,6 +258,12 @@ class Main(wx.Frame):
         self.Bind(wx.EVT_CLOSE,self.close)
         self.register()
         if os.getenv('WORKTOOLKIT_SMOKE')=='1':
+            sample=root/'test_상품01.png'
+            Image.new('RGB',(600,100),'green').save(sample)
+            with PdfPreview(self,[sample],10) as preview:
+                if not preview.ok.IsEnabled() or not preview.data:
+                    os._exit(2)
+            sample.unlink()
             wx.CallLater(1200,self.Close)
         self.Centre()
         self.Show()
@@ -189,12 +305,10 @@ class Main(wx.Frame):
         def execute():
             self.web.errors=[]
             logging.info('%s 처리 시작',mode)
-            if mode=='장바구니':
-                self.web.cart()
-            elif mode=='결의서':
+            if mode=='결의서':
                 self.web.expenses()
             else:
-                self.web.orders(mode)
+                self.web.collect(mode,retry)
             if self.web.errors:
                 return f'실패 {len(self.web.errors)}건 · '+self.web.errors[0]+' · 실패 재시도 가능'
             return '저장 완료 · '+str(len(self.web.completed))+'개'
@@ -305,9 +419,14 @@ class Main(wx.Frame):
         if not name:
             return
         files=self.files.copy()
+        if not zip_mode:
+            with PdfPreview(self,files,self.cfg['margin']) as preview:
+                if preview.ShowModal()!=wx.ID_OK or not preview.data:
+                    return
+                data=preview.data
         dest=self.web.folder/(safe(name)+('.zip' if zip_mode else '.pdf'))
         def write():
-            path=archive(files,dest) if zip_mode else merge(files,dest,self.cfg['margin'])
+            path=archive(files,dest) if zip_mode else publish(dest,data)
             wx.CallAfter(os.startfile,path.parent)
             return '저장 완료'
         self.background('내보내기',write)
