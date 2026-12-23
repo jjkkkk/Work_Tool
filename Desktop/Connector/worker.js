@@ -108,6 +108,13 @@ chrome.tabs.onRemoved.addListener(id=>{
 });
 async function pages(){
   if(!task||task.blocked)auth();
+  const exp=task.expected;
+  if(exp?.url){
+    const matches=(await chrome.tabs.query({url:patterns})).filter(t=>
+      t.url===exp.url&&!exp.before.includes(t.id));
+    if(matches.length>1)auth();
+    if(matches.length===1)task.created.set(matches[0].id,exp);
+  }
   for(const [id,{parent,url}] of task.created){
     const t=await chrome.tabs.get(id).catch(()=>null);
     if(!t||t.pendingUrl)continue;
@@ -133,7 +140,8 @@ async function call(id,method,params){
   if(method==='Expect.menu'||method==='Expect.detail'){
     if(!/(^|\.)pay\.naver\.com$/.test(new URL(t.url).hostname))auth();
     if(params.url&&new URL(params.url).origin!==new URL(t.url).origin)auth();
-    task.expected={parent:id,url:params.url,until:Date.now()+12000};
+    const before=(await chrome.tabs.query({})).map(t=>t.id);
+    task.expected={parent:id,url:params.url,before,until:Date.now()+12000};
     return {};
   }
   if(method==='Page.bringToFront'){
@@ -142,7 +150,7 @@ async function call(id,method,params){
     return {};
   }
   if(method==='Page.close'){
-    if(!t||!task.tabs.get(id).openerId)auth();
+    if(!t||task.tabs.get(id).openerId==null)auth();
     task.tabs.delete(id);
     task.attached.delete(id);
     await chrome.tabs.remove(id);

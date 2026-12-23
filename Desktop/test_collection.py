@@ -27,6 +27,7 @@ class Collection(unittest.TestCase):
             web.session='sample'
             context=launch(pw,root)
             ready(context)
+            context.on('page',lambda p:print('new synthetic tab',len(context.pages),flush=True))
             def serve(route):
                 url=route.request.url
                 if url.endswith('.pdf'):
@@ -68,10 +69,14 @@ class Collection(unittest.TestCase):
                 self.assertEqual(len(chosen),1)
                 web.perform('자동',chosen)
             first.wait_for_timeout(600)
-            for task in [selected,lambda:web.perform('결의서',{i for i,_ in web.candidates('결의서')})]:
+            expense=lambda:web.perform('결의서',{i for i,_ in web.candidates('결의서')})
+            for task in ([selected,expense] if http else [expense,selected]):
                 future=worker.submit(task)
                 while not future.done():
                     first.wait_for_timeout(100)
+                if future.exception():
+                    print('mock pages',[(p.url,p.is_closed()) for p in context.pages],flush=True)
+                    print('mock tabs',context.service_workers[0].evaluate("async()=> (await chrome.tabs.query({})).map(t=>[t.id,t.openerTabId,t.url,t.status,t.pendingUrl])"),flush=True)
                 future.result()
                 self.assertFalse(web.errors,web.errors)
             self.assertEqual(len(list(root.glob('지결서*/*.pdf'))),2)

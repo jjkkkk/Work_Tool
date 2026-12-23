@@ -169,7 +169,7 @@ class Browser:
                 if domain and not host(info['url'],domain):
                     continue
                 info['id']=(key,info['id'])
-                if info.get('openerId'):
+                if 'openerId' in info:
                     info['openerId']=(key,info['openerId'])
                 pages.append(Page(info))
         return pages
@@ -291,6 +291,7 @@ class Browser:
     def detail(self, menu, href):
         self.stage='영수증 상세'
         before={p.info['id'] for p in self.pages()}
+        menu.call('Page.bringToFront')
         menu.call('Expect.detail',url=href)
         clicked=menu.js("""(href=>{const a=[...document.links].find(a=>a.href===href);
           if(!a)return false;
