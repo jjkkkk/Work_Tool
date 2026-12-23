@@ -14,7 +14,7 @@ function inspect() {
   const text=(document.body?.innerText||'').replace(/[ \t]+/g,' ');
   const flat=text.replace(/\s/g,'');
   const challenge=/로그인이필요|로그인해주|로그인후이용|로그인해주세요|본인인증|본인확인필요|보호조치|보호해제|비정상적인접근|자동입력방지|보안문자|2단계인증|계정잠금|이용이제한|접근이제한|세션이만료|로그인시간이만료|추가인증이필요/i;
-  if(!flat||challenge.test(flat)||/\b(login|signin|captcha|challenge|verify)\b/i.test(location.pathname)||
+  if(!flat||challenge.test(flat)||/(^|\n)\s*(네이버\s*)?로그인\s*($|\n)/.test(text)||/\b(login|signin|captcha|challenge|verify)\b/i.test(location.pathname)||
      [...document.querySelectorAll('input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha"]')].some(e=>e.getClientRects().length))
     return null;
   if(/(^|\.)ecount\.com$/.test(location.hostname)){
@@ -41,14 +41,15 @@ async function list(mode){
   const items=[];
   choices.clear();
   for(const t of await chrome.tabs.query({url:patterns})){
-    if(t.discarded||t.status!=='complete')continue;
+    if(t.discarded)continue;
+    if(t.status!=='complete')await new Promise(r=>setTimeout(r,350));
     try{
       const p=await probe(t.id);
       if(p&&(mode==='결의서'||mode==='장바구니'?p.kind===mode:p.kind.startsWith('주문 '))){
         choices.set(t.id,p);
         items.push({id:t.id,label:product+' · 창 '+t.windowId+' · '+p.kind+' · '+p.title.slice(0,65)});
       }
-    }catch{}
+    }catch(e){console.warn('classification',e.name)}
   }
   return items;
 }
@@ -104,10 +105,11 @@ chrome.tabs.onRemoved.addListener(id=>{
 async function pages(){
   if(!task||task.blocked)auth();
   for(const [id,parent] of task.created){
-    const t=await chrome.tabs.get(id);
+    const t=await chrome.tabs.get(id).catch(()=>null);
+    if(!t||t.pendingUrl||!t.url)continue;
     if(t.status!=='complete'||t.url==='about:blank')continue;
     if(!allowed(t.url))auth();
-    const p=await probe(id);
+    const p=await probe(id).catch(()=>null);
     if(!p||!['영수증','기안','결의서'].includes(p.kind))auth();
     if(p.kind==='영수증'&&!task.tabs.get(parent)?.url.includes('pay.naver.com'))auth();
     p.openerId=parent;
@@ -171,7 +173,9 @@ function open(){
     try{link.postMessage({value:await run(m)})}
     catch(e){
       if(task)task.blocked=true;
-      link.postMessage({error:e.message==='auth'?'auth':'tab'});
+      const category=e.message==='auth'?'auth':e.name;
+      const frame=(e.stack||'').match(/worker[.]js:([0-9]+)/)?.[1]||'0';
+      link.postMessage({error:category,frame});
     }
   });
 }

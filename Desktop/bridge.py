@@ -112,6 +112,8 @@ def request(key,op,**args):
             result=json.loads(peer.recv_bytes(64000000))
     except (OSError,EOFError,ValueError) as exc:
         raise StopTask('연결이 끊겼습니다. 확장 아이콘과 탭을 확인한 뒤 직접 실행하세요.') from exc
+    if result.get('error') and os.getenv('WT_TEST_EXT'):
+        print('Connector:',op,args.get('method',''),result.get('error'),result.get('frame'),flush=True)
     if result.get('error')=='auth':
         raise StopTask('로그인·인증·보호 화면 또는 확인 불가 상태입니다. 전체 작업을 중단했습니다.')
     if result.get('error'):

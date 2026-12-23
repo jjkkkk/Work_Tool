@@ -67,7 +67,8 @@ class Collection(unittest.TestCase):
                 chosen={key for key,label in available if '1234567890' in label}
                 self.assertEqual(len(chosen),1)
                 web.perform('자동',chosen)
-            for task in [lambda:web.perform('결의서',{i for i,_ in web.candidates('결의서')}),selected]:
+            first.wait_for_timeout(600)
+            for task in [selected,lambda:web.perform('결의서',{i for i,_ in web.candidates('결의서')})]:
                 future=worker.submit(task)
                 while not future.done():
                     first.wait_for_timeout(100)

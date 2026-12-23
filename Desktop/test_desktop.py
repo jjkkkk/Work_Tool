@@ -45,6 +45,7 @@ class TestDocuments(unittest.TestCase):
                 '<style>article{width:500px;height:200px}img{width:90px;height:90px}</style>'+
                 ''.join(f'<article><button data-shp-area-id="pdselect" role="checkbox" aria-checked="{str(i<6).lower()}">상품</button><img>제품 {i} 120원</article>' for i in range(17))+'<button>주문하기 6</button>'))
             page.goto('https://shopping.naver.com/cart')
+            page.wait_for_timeout(600)
             chosen={i for i,name in web.candidates('장바구니')}
             web.perform('장바구니',chosen)
             self.assertEqual(len(web.completed),6)
