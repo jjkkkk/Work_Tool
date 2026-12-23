@@ -10,7 +10,7 @@ from datetime import datetime
 root = Path(os.environ['LOCALAPPDATA']) / 'WorkToolkitDesktop'
 root.mkdir(parents=True,exist_ok=True)
 log = root/'desktop.log'
-logging.basicConfig(level=logging.INFO,format='%(asctime)s 1.0.1 %(message)s',
+logging.basicConfig(level=logging.INFO,format='%(asctime)s 1.1.0 %(message)s',
                     handlers=[RotatingFileHandler(log,maxBytes=250000,backupCount=2,encoding='utf8')])
 
 def uncaught(kind, value, tb):
@@ -26,7 +26,7 @@ import wx
 from PIL import Image, ImageGrab
 from documents import VERSION, settings, save_settings, SETTINGS, publish, merge, archive, safe
 from browser import Browser
-from update import check_update, rollback
+import update, activity, controls
 
 
 class Region(wx.Frame):
@@ -115,6 +115,8 @@ class PdfPreview(wx.Dialog):
             return control
         self.margin=spin('이미지 여백 (mm)',0,60,margin)
         self.scale=spin('이미지 너비 (%)',40,100,100)
+        self.gauge=wx.Gauge(panel,range=100,size=(-1,9))
+        outer.Add(self.gauge,0,wx.EXPAND|wx.LEFT|wx.RIGHT,14)
         self.status=wx.StaticText(self,label='준비 중',size=(310,45))
         left.Add(self.status,0,wx.TOP,10)
         line=row()
@@ -189,16 +191,18 @@ class PdfPreview(wx.Dialog):
             doc.close()
 
 
-class Main(wx.Frame):
+class Main(controls.Tasks,wx.Frame):
     def __init__(self):
         super().__init__(None,title='업무도구  ·  WorkToolkit Desktop '+VERSION,size=(980,740))
         self.SetMinSize((820,610))
         self.cfg=settings()
         self.busy=False
+        self.checking=False
+        self.staged=None
         self.files=[]
         self.retry=None
         self.registration=set()
-        self.web=Browser(self.cfg,lambda path:wx.CallAfter(self.add,[path]))
+        self.web=Browser(self.cfg,lambda path:None if path.stem.endswith('_주문합본') else wx.CallAfter(self.add,[path]))
         panel=wx.Panel(self)
         panel.SetBackgroundColour('#f5f8fb')
         self.panel=panel
@@ -216,6 +220,7 @@ class Main(wx.Frame):
         heading.SetFont(wx.Font(16,wx.FONTFAMILY_DEFAULT,wx.FONTSTYLE_NORMAL,wx.FONTWEIGHT_BOLD))
         outer.Add(heading,0,wx.ALL,14)
         row=line()
+        button(row,'기존 창 캡처',self.ordinary)
         button(row,'네이버 열기',lambda:self.web.launch('https://shopping.naver.com/cart'))
         button(row,'이카운트 열기',lambda:self.web.launch('https://login.ecount.com/'))
         button(row,'장바구니 캡처',lambda:self.run('장바구니'))
@@ -248,10 +253,13 @@ class Main(wx.Frame):
         button(row,'ZIP 저장',lambda:self.export(True))
         button(row,'PDF 병합 · 책갈피',self.export)
         row=line()
-        button(row,'진단 로그 내보내기',lambda:self.output('작업기록.txt',log.read_bytes()))
-        button(row,'업데이트 확인',lambda:self.background('업데이트',check_update))
-        button(row,'이전 버전 열기',rollback)
+        button(row,'작업 관리',lambda:controls.history(self))
+        button(row,'진단 ZIP 미리보기',self.diagnostic)
+        button(row,'업데이트 확인',lambda:self.check(True))
+        button(row,'이전 버전 복구',self.revert)
         button(row,'설정 복구',self.restore)
+        self.gauge=wx.Gauge(panel,range=100,size=(-1,9))
+        outer.Add(self.gauge,0,wx.EXPAND|wx.LEFT|wx.RIGHT,14)
         self.status=wx.StaticText(panel,label='업무 브라우저를 열어 처음 한 번 로그인하세요.  ·  단축키 설정 가능')
         outer.Add(self.status,0,wx.ALL,16)
         self.Bind(wx.EVT_HOTKEY,self.hotkey)
@@ -264,10 +272,24 @@ class Main(wx.Frame):
                 if not preview.ok.IsEnabled() or not preview.data:
                     os._exit(2)
             sample.unlink()
+            def dismiss():
+                for w in wx.GetTopLevelWindows():
+                    if isinstance(w,wx.Dialog) and w.IsModal():
+                        w.EndModal(wx.ID_CANCEL)
+            wx.CallLater(300,dismiss)
+            controls.history(self)
+            self.progress('검사',1,2,0)
+            assert self.gauge.GetValue()==50
             wx.CallLater(1200,self.Close)
         self.Centre()
         self.Show()
         logging.info('시작')
+        marker=os.environ.pop('WT_READY','')
+        keep=os.environ.pop('WT_KEEP','')
+        if marker and Path(marker).parent==root:
+            wx.CallLater(750,lambda:Path(marker).touch())
+        if not keep and not os.getenv('WORKTOOLKIT_SMOKE'):
+            wx.CallLater(6000,self.check)
 
     def close(self,event):
         if self.busy and event.CanVeto():
@@ -305,6 +327,14 @@ class Main(wx.Frame):
         def execute():
             self.web.errors=[]
             logging.info('%s 처리 시작',mode)
+            self.web.progress=lambda *args:wx.CallAfter(self.progress,*args)
+            if not retry or not self.web.selected:
+                self.web.selected=None
+                if mode!='결의서':
+                    self.web.connect(mode=='장바구니')
+                self.web.selected=controls.choose(self,mode,self.web.candidates(mode))
+                if not self.web.selected:
+                    return '대상 선택 취소'
             if mode=='결의서':
                 self.web.expenses()
             else:
@@ -318,9 +348,12 @@ class Main(wx.Frame):
         if self.busy:
             return
         self.busy=True
+        self.gauge.SetValue(0)
         self.status.SetLabel(stage+' 진행 중')
         def done(result):
             self.busy=False
+            if '실패' not in result:
+                self.gauge.SetValue(0 if '취소' in result else 100)
             self.status.SetLabel(result)
         def work():
             logging.info('%s 시작',stage)
@@ -331,6 +364,12 @@ class Main(wx.Frame):
                 reason=type(exc).__name__
                 logging.error('%s 실패 %s 줄 %s',stage,reason,traceback.extract_tb(exc.__traceback__)[-1].lineno)
                 result=stage+' 실패 · '+(str(exc)[:90] if type(exc)==ValueError else reason+' · 업무 브라우저와 파일을 확인하세요.')
+            if '취소' not in result:
+                try:
+                    files=list(self.web.completed.values()) if stage!='내보내기' else self.exported
+                    activity.record(stage,'실패' not in result,result,files)
+                except Exception as exc:
+                    logging.warning('기록 실패 %s',type(exc).__name__)
             wx.CallAfter(done,result)
         threading.Thread(target=work,daemon=True).start()
 
@@ -397,10 +436,33 @@ class Main(wx.Frame):
         image.save(buf,format='PNG')
         return self.output('직접선택.png',buf.getvalue())
 
-    def region(self):
-        if not self.busy:
-            self.Iconize(True)
-            wx.CallLater(350,lambda:Region(self,ImageGrab.grab(),lambda img:self.add([self.picture(img)]),True))
+    def region(self,handle=None):
+        if self.busy:
+            return
+        def save(img):
+            path=self.picture(img)
+            self.add([path])
+            activity.record('기존 창' if handle else '직접선택',True,'영역 저장 완료',[path])
+        def grab():
+            import ctypes
+            if handle and ctypes.windll.user32.GetForegroundWindow()!=handle:
+                self.Iconize(False)
+                return wx.MessageBox('활성 창이 바뀌어 캡처를 중지했습니다.')
+            try:
+                if handle:
+                    from ctypes import wintypes
+                    rect=wintypes.RECT()
+                    if not ctypes.windll.user32.GetWindowRect(handle,ctypes.byref(rect)):
+                        raise ValueError()
+                    image=ImageGrab.grab(bbox=(rect.left,rect.top,rect.right,rect.bottom),all_screens=True)
+                else:
+                    image=ImageGrab.grab()
+                Region(self,image,save,True)
+            except Exception:
+                self.Iconize(False)
+                self.status.SetLabel('화면 캡처 실패')
+        self.Iconize(True)
+        wx.CallLater(450,grab)
 
     def edit(self):
         i=self.list.GetSelection()
@@ -425,8 +487,10 @@ class Main(wx.Frame):
                     return
                 data=preview.data
         dest=self.web.folder/(safe(name)+('.zip' if zip_mode else '.pdf'))
+        self.exported=[]
         def write():
             path=archive(files,dest) if zip_mode else publish(dest,data)
+            self.exported.append(path)
             wx.CallAfter(os.startfile,path.parent)
             return '저장 완료'
         self.background('내보내기',write)
@@ -434,7 +498,7 @@ class Main(wx.Frame):
     def configure(self,cfg):
         save_settings(cfg)
         self.cfg=cfg
-        self.web=Browser(cfg,lambda path:wx.CallAfter(self.add,[path]))
+        self.web=Browser(cfg,lambda path:None if path.stem.endswith('_주문합본') else wx.CallAfter(self.add,[path]))
         self.retry=None
         self.register()
 
@@ -464,6 +528,7 @@ class Main(wx.Frame):
                 self.configure(cfg)
 
 
+update.redirect()
 app=wx.App(False)
 instance=wx.SingleInstanceChecker('WorkToolkitDesktop-'+wx.GetUserId())
 if instance.IsAnotherRunning():

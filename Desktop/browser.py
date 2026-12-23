@@ -117,12 +117,48 @@ class Browser:
         self.config = config
         self.folder = Path(config['folder'])
         self.report = report
+        self.progress=lambda stage,done,total,failed:None
+        self.selected=None
+        self.orders_root=self.folder/'네이버 주문'
         self.profile = ROOT / config['browser']
         self.completed = {}
         self.errors = []
         self.finished=set()
         self.pending=set()
         self.choices={}
+
+    def sources(self,domain):
+        return [p for p in self.pages(domain) if self.selected is None or p.info['id'] in self.selected]
+
+    def candidates(self,mode):
+        domain='ecount.com' if mode=='결의서' else 'naver.com'
+        found=[]
+        for page in self.pages(domain):
+            try:
+                if mode=='장바구니':
+                    if not host(page.info['url'],'shopping.naver.com') or 'cart' not in page.info['url'].lower():
+                        continue
+                    label='장바구니'
+                elif mode=='결의서':
+                    if not page.js("document.body && document.body.innerText.replaceAll(' ','').includes('지출결의서')"):
+                        continue
+                    label='지출결의서'
+                else:
+                    label=page.js("document.body && ("+script('batch.js','identify')+")()")
+                    if not label:
+                        continue
+                found.append((page.info['id'],label+' · '+page.info.get('title','')[:72]))
+            except Exception as exc:
+                self.diagnose('주문 탭 확인',exc)
+        return found
+
+    def bundle(self,number):
+        files=[v for k,v in self.completed.items() if k[0]==number and k[1]!='합본']
+        files.sort(key=lambda path:(path.suffix.lower()!='.pdf',path.name))
+        if files and (number,'합본') not in self.completed:
+            result=merge(files,self.orders_root/number/(number+'_주문합본.pdf'),self.config.get('margin',10))
+            self.completed[number,'합본']=result
+            self.report(result)
 
     def endpoint(self):
         port = int((self.profile / 'DevToolsActivePort').read_text().splitlines()[0])
@@ -164,6 +200,7 @@ class Browser:
             self.choices={}
         for attempt in range(4):
             self.errors=[]
+            self.progress(f"수집 {attempt+1}차",0,0,0)
             self.stage='브라우저 연결'
             try:
                 self.connect(mode=='장바구니')
@@ -197,7 +234,11 @@ class Browser:
 
     def save_once(self, key, dest, produce):
         if key not in self.completed or not self.completed[key].is_file():
-            self.completed[key] = publish(dest, produce())
+            data=produce()
+            if dest.is_file() and dest.read_bytes()==data:
+                self.completed[key]=dest
+            else:
+                self.completed[key] = publish(dest, data)
         return self.completed[key]
 
     def images(self, page, number, cart=False):
@@ -224,7 +265,7 @@ class Browser:
                     if item in seen:
                         continue
                     seen.add(item)
-                    dest = self.folder / number / f'{number}_상품{len(seen):02}.png'
+                    dest = (self.folder if cart else self.orders_root) / number / f'{number}_상품{len(seen):02}.png'
                     try:
                         path = self.save_once((number,item),dest,lambda:page.capture(index,info['sectionCount']))
                         if (number,item) not in self.finished:
@@ -233,6 +274,8 @@ class Browser:
                     except Exception as exc:
                         self.diagnose('상품 사진',exc)
                         self.errors.append('상품 사진 '+str(len(seen)))
+                    if cart:
+                        self.progress('장바구니',len(seen),expected or 0,len(self.errors))
                 page.js('window.__naverOrderCropCapture?.restore()')
                 if not cart or (expected and len(seen)==expected):
                     break
@@ -257,7 +300,7 @@ class Browser:
             page.js(f'window.__naverOrderCropCapture?.restore();window.scrollTo(0,{origin})')
 
     def cart(self):
-        pages=[p for p in self.pages('naver.com') if 'cart' in p.info['url'].lower() and host(p.info['url'],'shopping.naver.com')]
+        pages=[p for p in self.sources('naver.com') if 'cart' in p.info['url'].lower() and host(p.info['url'],'shopping.naver.com')]
         pages.sort(key=lambda p:not p.js("document.visibilityState==='visible'"))
         if not pages:
             raise ValueError('업무 브라우저에서 장바구니를 열어 주세요.')
@@ -324,7 +367,7 @@ class Browser:
                 continue
             try:
                 target=self.detail(menu,row['href'])
-                path=self.folder/number/f"{number}_{'통합' if mode=='통합' else '개별'}영수증{i:02}.pdf"
+                path=self.orders_root/number/f"{number}_{'통합' if mode=='통합' else '개별'}영수증{i:02}.pdf"
                 self.stage='영수증 PDF 수집'
                 helper=script('receipt-detail.js','collectReceiptPdf')
                 result=target.js('(async '+helper+')()')
@@ -345,7 +388,7 @@ class Browser:
         targets={}
         identify='('+script('batch.js','identify')+')()'
         def discover():
-            for page in self.pages('naver.com'):
+            for page in self.sources('naver.com'):
                 try:
                     number=page.js("document.body && "+identify)
                     if number:
@@ -361,7 +404,10 @@ class Browser:
         if not self.pending:
             self.pending={(n,kind) for n in targets for kind in
                           (['사진','영수증'] if mode=='함께' else ['영수증'])}
-        for number,page in targets.items():
+        failures=0
+        total=len(targets)
+        for idx,(number,page) in enumerate(targets.items()):
+            self.progress('주문 처리',idx,total,failures)
             for kind in ('사진','영수증'):
                 key=(number,kind)
                 if key not in self.pending:
@@ -378,11 +424,23 @@ class Browser:
                 except Exception as exc:
                     self.diagnose(self.stage,exc)
                     self.errors.append(self.stage)
+            self.pending.discard((number,'합본'))
+            if any(n==number for n,k in self.pending):
+                failures+=1
+            elif mode=='함께':
+                try:
+                    self.bundle(number)
+                except Exception as exc:
+                    self.diagnose('주문 합본',exc)
+                    self.pending.add((number,'합본'))
+                    self.errors.append('주문 합본')
+                    failures+=1
+            self.progress('주문 처리',idx+1,total,failures)
         self.errors.extend('주문 탭 닫힘' for n,k in self.pending if n not in targets)
 
     def expenses(self):
         count=0
-        for page in self.pages('ecount.com'):
+        for page in self.sources('ecount.com'):
             meta=page.js(r"""(()=>{
               const t=document.body.innerText;
               if(!/지\s*출\s*결\s*의\s*서/.test(t)||!t.includes('제목'))return null;
@@ -397,6 +455,7 @@ class Browser:
             key=('결의',page.info['id'],name)
             if key in self.completed:
                 continue
+            self.progress('결의서',count-1,len(self.selected or []),len(self.errors))
             directory=self.folder/name/'원본'
             files=[]
             def collect(target, label):
@@ -447,5 +506,6 @@ class Browser:
                 ref.call('Page.close')
             except Exception:
                 self.errors.append(f'결의서 {count} · 참조 문서와 첨부를 확인해 주세요.')
+            self.progress('결의서',count,len(self.selected or []),len(self.errors))
         if not count:
             raise ValueError('업무 브라우저에서 지출결의서를 열어 주세요.')

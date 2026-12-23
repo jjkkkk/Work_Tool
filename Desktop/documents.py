@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 ROOT = Path(os.getenv("LOCALAPPDATA", Path.home())) / "WorkToolkitDesktop"
 ROOT.mkdir(parents=True, exist_ok=True)
 SETTINGS = ROOT / "settings.json"

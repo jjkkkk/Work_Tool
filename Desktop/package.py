@@ -19,14 +19,14 @@ if not runtime.exists():
                     'pypdfium2==5.15.2','pypdf==6.6.2','websocket-client==1.9.0','msvc-runtime==14.51.36231'],check=True)
 subprocess.run([os.environ.get('ZIG','zig'),'cc','-target','x86_64-windows-gnu','-Os','-municode',
                 '-Wl,--subsystem,windows',str(src/'launcher.c'),'-o',str(build/'WorkToolkit.exe'),'-luser32'],check=True)
-dest=build/'WorkToolkitDesktop-1.0.1-win64.zip'
+dest=build/'WorkToolkitDesktop-1.1.0-win64.zip'
 with ZipFile(dest,'w',ZIP_DEFLATED) as package:
     package.write(build/'WorkToolkit.exe','WorkToolkit.exe')
     package.write(src/'README.md','사용법.txt')
     for path in runtime.rglob('*'):
         if path.is_file() and '__pycache__' not in path.parts and path.suffix not in ('.pyc','.pyi'):
             package.write(path,'runtime/'+path.relative_to(runtime).as_posix())
-    for name in ['desktop.py','browser.py','documents.py','update.py']:
+    for name in ['desktop.py','browser.py','documents.py','update.py','activity.py','windows.py','controls.py']:
         package.write(src/name,'runtime/'+name)
     for name in ['capture-page.js','receipt-detail.js','batch.js','receipts.js']:
         package.write(src.parent/'WorkToolkit'/name,'runtime/scripts/'+name)

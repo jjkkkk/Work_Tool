@@ -67,7 +67,7 @@ class Collection(unittest.TestCase):
             self.assertEqual(len(list(root.glob('지결서*/*.pdf'))),2)
             for path in root.glob('지결서*/*.pdf'):
                 self.assertEqual(len(PdfReader(path).outline),4)
-            self.assertEqual(len(list(root.glob('1234567890/*통합*.pdf'))),1)
+            self.assertEqual(len(list(root.glob('네이버 주문/1234567890/*통합*.pdf'))),1)
             context.close()
 
 
