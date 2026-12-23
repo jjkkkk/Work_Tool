@@ -50,6 +50,8 @@ class Collection(unittest.TestCase):
                     body="""주문상세<p>주문번호 1234567890</p><a href="/one/card" target="_blank">카드영수증</a>
                     <a href="/two/card" target="_blank">카드영수증</a>
                     <a href="/integrated/card" target="_blank">통합카드영수증</a>"""
+                if url.endswith('orderOther'):
+                    body=body.replace('1234567890','9999999999')
                 if http and url.endswith('/card'):
                     body=body.replace('data:application/pdf;base64,'+encoded,'/ref2.pdf')
                 route.fulfill(content_type='text/html; charset=utf-8',body=body)
@@ -58,7 +60,14 @@ class Collection(unittest.TestCase):
             first.goto('https://example.ecount.com/doc1')
             context.new_page().goto('https://example.ecount.com/doc2')
             context.new_page().goto('https://pay.naver.com/order')
-            for task in [web.expenses,lambda:web.orders('자동')]:
+            context.new_page().goto('https://pay.naver.com/orderOther')
+            def selected():
+                available=web.candidates('자동')
+                self.assertEqual(len(available),2)
+                web.selected={key for key,label in available if label.startswith('1234567890')}
+                self.assertEqual(len(web.selected),1)
+                web.collect('자동')
+            for task in [web.expenses,selected]:
                 future=worker.submit(task)
                 while not future.done():
                     first.wait_for_timeout(100)
@@ -68,6 +77,7 @@ class Collection(unittest.TestCase):
             for path in root.glob('지결서*/*.pdf'):
                 self.assertEqual(len(PdfReader(path).outline),4)
             self.assertEqual(len(list(root.glob('네이버 주문/1234567890/*통합*.pdf'))),1)
+            self.assertFalse((root/'네이버 주문'/'9999999999').exists())
             context.close()
 
 
