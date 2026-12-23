@@ -51,7 +51,7 @@ class Desktop110(unittest.TestCase):
             p.js.return_value=str(10000000+i)
             tabs.append(p)
         web.pages=Mock(return_value=tabs)
-        self.assertEqual(len(web.candidates('함께')),3)
+        self.assertEqual(len(web.sources('naver.com')),3)
         web.selected={'1','2'}
         def photo(page,n):
             out=web.orders_root/n/(n+'_상품01.png')

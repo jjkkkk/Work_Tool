@@ -6,7 +6,7 @@ import re
 import sqlite3
 import zipfile
 from contextlib import closing
-from pathlib import Path
+import bridge
 from datetime import datetime
 from documents import ROOT, VERSION
 
@@ -38,20 +38,9 @@ def history(day='',mode=''):
 
 
 def diagnostic(web,log):
-    info={'앱':VERSION,'Windows':platform.version(),'브라우저':web.config['browser'],
-          '전용 연결':'연결 안 됨','브라우저 버전':'확인 불가'}
-    try:
-        pages=web.pages()
-        info['전용 연결']='연결됨'
-        if pages:
-            version=pages[0].call('Browser.getVersion')
-            found=re.search(r'(?:Whale|Chrome|Edg)/([0-9.]+)',version.get('product',''))
-            if found:
-                info['브라우저 버전']=found[1]
-    except Exception:
-        pass
+    info={'앱':VERSION,'Windows':platform.version(),'연결':list(bridge.connected().values())}
     # Never copy arbitrary log text, paths, URLs, file names or history payloads.
-    stages=('전용 브라우저 연결','주문 탭 확인','브라우저 연결','상품 감지','상품 사진',
+    stages=('탭 연결','주문 탭 확인','브라우저 연결','상품 감지','상품 사진',
             '대상 화면','영수증 목록','영수증 상세','사업자 확인','영수증 PDF 수집',
             '영수증 파일 저장','영수증','사진','장바구니 로딩','상품 화면 준비')+MODES
     events=[]

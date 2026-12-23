@@ -10,7 +10,7 @@ from datetime import datetime
 root = Path(os.environ['LOCALAPPDATA']) / 'WorkToolkitDesktop'
 root.mkdir(parents=True,exist_ok=True)
 log = root/'desktop.log'
-logging.basicConfig(level=logging.INFO,format='%(asctime)s 1.1.0 %(message)s',
+logging.basicConfig(level=logging.INFO,format='%(asctime)s 1.2.0 %(message)s',
                     handlers=[RotatingFileHandler(log,maxBytes=250000,backupCount=2,encoding='utf8')])
 
 def uncaught(kind, value, tb):
@@ -26,7 +26,7 @@ import wx
 from PIL import Image, ImageGrab
 from documents import VERSION, settings, save_settings, SETTINGS, publish, merge, archive, safe
 from browser import Browser
-import update, activity, controls
+import update, activity, controls, bridge
 
 
 class Region(wx.Frame):
@@ -219,8 +219,8 @@ class Main(controls.Tasks,wx.Frame):
         outer.Add(heading,0,wx.ALL,14)
         row=line()
         button(row,'기존 창 캡처',self.ordinary)
-        button(row,'네이버 열기',lambda:self.web.launch('https://shopping.naver.com/cart'))
-        button(row,'이카운트 열기',lambda:self.web.launch('https://login.ecount.com/'))
+        button(row,'연결 안내',self.setup_link)
+        button(row,'연결 진단',self.link_status)
         button(row,'장바구니 캡처',lambda:self.run('장바구니'))
         button(row,'영역 선택',self.region)
         button(row,'주문 + 영수증',lambda:self.run('함께'))
@@ -258,11 +258,16 @@ class Main(controls.Tasks,wx.Frame):
         button(row,'설정 복구',self.restore)
         self.gauge=wx.Gauge(panel,range=100,size=(-1,9))
         outer.Add(self.gauge,0,wx.EXPAND|wx.LEFT|wx.RIGHT,14)
-        self.status=wx.StaticText(panel,label='업무 브라우저를 열어 처음 한 번 로그인하세요.  ·  단축키 설정 가능')
+        self.status=wx.StaticText(panel,label='기존 탭을 선택하세요. 처음 사용 시 연결 안내에서 확장을 등록하세요.')
         outer.Add(self.status,0,wx.ALL,16)
         self.Bind(wx.EVT_HOTKEY,self.hotkey)
         self.Bind(wx.EVT_CLOSE,self.close)
         self.register()
+        try:
+            if not bridge.register():
+                raise OSError()
+        except OSError:
+            self.status.SetLabel('연결 등록 실패 · 압축 해제 및 사용자 권한을 확인하세요.')
         if os.getenv('WORKTOOLKIT_SMOKE')=='1':
             sample=root/'test_상품01.png'
             Image.new('RGB',(600,100),'green').save(sample)
@@ -327,17 +332,14 @@ class Main(controls.Tasks,wx.Frame):
             self.web.errors=[]
             logging.info('%s 처리 시작',mode)
             self.web.progress=lambda *args:wx.CallAfter(self.progress,*args)
-            if not retry or not self.web.selected:
-                self.web.selected=None
-                if mode!='결의서':
-                    self.web.connect(mode=='장바구니')
-                self.web.selected=controls.choose(self,mode,self.web.candidates(mode))
-                if not self.web.selected:
-                    return '대상 선택 취소'
-            if mode=='결의서':
-                self.web.expenses()
-            else:
-                self.web.collect(mode,retry)
+            selection=controls.choose(self,mode,self.web.candidates(mode))
+            if not selection:
+                return '대상 선택 취소'
+            try:
+                self.web.perform(mode,selection,retry)
+            except bridge.StopTask:
+                self.retry=None
+                raise
             if self.web.errors:
                 return f'실패 {len(self.web.errors)}건 · '+self.web.errors[0]+' · 실패 재시도 가능'
             return '저장 완료 · '+str(len(self.web.completed))+'개'
@@ -362,7 +364,7 @@ class Main(controls.Tasks,wx.Frame):
             except Exception as exc:
                 reason=type(exc).__name__
                 logging.error('%s 실패 %s 줄 %s',stage,reason,traceback.extract_tb(exc.__traceback__)[-1].lineno)
-                result=stage+' 실패 · '+(str(exc)[:90] if type(exc)==ValueError else reason+' · 업무 브라우저와 파일을 확인하세요.')
+                result=stage+' 실패 · '+(str(exc)[:90] if isinstance(exc,(ValueError,bridge.StopTask)) else reason+' · 연결과 파일을 확인하세요.')
             if '취소' not in result:
                 try:
                     files=list(self.web.completed.values()) if stage!='내보내기' else self.exported
@@ -514,15 +516,15 @@ class Main(controls.Tasks,wx.Frame):
             box=wx.BoxSizer(wx.VERTICAL)
             dlg.SetSizer(box)
             fields={}
-            for key,label in [('folder','저장 폴더'),('browser','브라우저 · Chrome / Whale / Edge'),('margin','A4 사진 여백 mm (0~60)'),('keys','장바구니, 영역, 주문, 결의서, 병합 순서 · 예 Alt+1'),('aliases','약칭 규칙 · 한 줄에 하나씩 사업명=약칭')]:
+            for key,label in [('folder','저장 폴더'),('margin','A4 사진 여백 mm (0~60)'),('keys','장바구니, 영역, 주문, 결의서, 병합 순서 · 예 Alt+1'),('aliases','약칭 규칙 · 한 줄에 하나씩 사업명=약칭')]:
                 box.Add(wx.StaticText(dlg,label=label),0,wx.LEFT|wx.TOP,10)
                 fields[key]=wx.TextCtrl(dlg,value=str(self.cfg[key]),style=wx.TE_MULTILINE if key=='aliases' else 0)
                 box.Add(fields[key],int(key=='aliases'),wx.EXPAND|wx.ALL,7)
             box.Add(dlg.CreateButtonSizer(wx.OK|wx.CANCEL),0,wx.ALL|wx.ALIGN_RIGHT,10)
             if dlg.ShowModal()==wx.ID_OK:
                 cfg={k:v.Value.strip() for k,v in fields.items()}
-                if not (cfg['margin'].isdigit() and 0<=int(cfg['margin'])<=60 and cfg['browser'] in ('Chrome','Whale','Edge') and Path(cfg['folder']).is_absolute() and len(cfg['keys'].split(','))==5):
-                    return wx.MessageBox('폴더 경로, 브라우저, 여백 및 단축키 5개를 확인하세요.')
+                if not (cfg['margin'].isdigit() and 0<=int(cfg['margin'])<=60 and Path(cfg['folder']).is_absolute() and len(cfg['keys'].split(','))==5):
+                    return wx.MessageBox('폴더 경로, 여백 및 단축키 5개를 확인하세요.')
                 cfg['margin']=int(cfg['margin'])
                 self.configure(cfg)
 

@@ -9,12 +9,12 @@ from pathlib import Path
 from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 ROOT = Path(os.getenv("LOCALAPPDATA", Path.home())) / "WorkToolkitDesktop"
 ROOT.mkdir(parents=True, exist_ok=True)
 SETTINGS = ROOT / "settings.json"
 DEFAULTS = dict(folder=str(Path.home() / "Documents" / "업무도구"), margin=10,
-                aliases="과학동아리=과학", keys="Alt+1,Alt+2,Alt+3,Alt+4,Alt+5", browser="Chrome")
+                aliases="과학동아리=과학", keys="Alt+1,Alt+2,Alt+3,Alt+4,Alt+5")
 
 
 def settings(path=SETTINGS):
@@ -82,6 +82,7 @@ def merge(files, dest, margin=10, labels=None, scale=100):
     if not 40 <= scale <= 100:
         raise ValueError('이미지 크기를 확인하세요.')
     pad = round(margin * 200 / 25.4)
+    y = pad
     sheet = group = None
     marks = []
     def flush():

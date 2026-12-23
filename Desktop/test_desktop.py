@@ -6,9 +6,10 @@ from pathlib import Path
 from zipfile import ZipFile
 
 temp=tempfile.TemporaryDirectory()
-os.environ['LOCALAPPDATA']=temp.name
+os.environ.setdefault('LOCALAPPDATA',temp.name)
 from documents import merge, archive, title, publish, PdfReader, Image, settings, save_settings
 from browser import Browser
+from test_connector import launch, ready
 
 
 class TestDocuments(unittest.TestCase):
@@ -37,16 +38,17 @@ class TestDocuments(unittest.TestCase):
             root=Path(temp.name)
             web=Browser(dict(browser='Chrome',folder=str(root),aliases=''),lambda path:None)
             web.session='test'
-            context=pw.chromium.launch_persistent_context(str(web.profile),executable_path='/usr/lib/chromium/chromium',
-                                                        args=['--no-sandbox','--remote-debugging-port=0'])
+            context=launch(pw,root)
+            ready(context)
             page=context.pages[0]
             page.route('https://shopping.naver.com/cart',lambda route:route.fulfill(content_type='text/html; charset=utf-8',body=
                 '<style>article{width:500px;height:200px}img{width:90px;height:90px}</style>'+
                 ''.join(f'<article><button data-shp-area-id="pdselect" role="checkbox" aria-checked="{str(i<6).lower()}">상품</button><img>제품 {i} 120원</article>' for i in range(17))+'<button>주문하기 6</button>'))
             page.goto('https://shopping.naver.com/cart')
-            web.cart()
+            chosen={i for i,name in web.candidates('장바구니')}
+            web.perform('장바구니',chosen)
             self.assertEqual(len(web.completed),6)
-            web.cart()
+            web.perform('장바구니',chosen,True)
             self.assertEqual(len(list((root/'장바구니_test').glob('*.png'))),6)
             context.close()
 

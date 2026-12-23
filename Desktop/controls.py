@@ -6,9 +6,10 @@ from pathlib import Path
 import threading
 import wx
 import activity
+import bridge
 import windows
 import update
-from documents import ROOT, VERSION, publish
+from documents import ROOT, VERSION
 
 
 def history(owner):
@@ -74,9 +75,7 @@ def history(owner):
 
 def choose(owner,mode,items):
     if not items:
-        raise ValueError('전용 창에 대상 화면을 열고 로그인과 로딩을 확인하세요.')
-    if len(items)==1:
-        return {items[0][0]}
+        raise ValueError('처리할 기존 탭이 없습니다. 화면과 인증 상태를 확인하세요.')
     done=threading.Event()
     selected=set()
     def show():
@@ -84,9 +83,9 @@ def choose(owner,mode,items):
             labels=[f'{i+1}. {name}' for i,(_,name) in enumerate(items)]
             single=mode=='장바구니'
             cls=wx.SingleChoiceDialog if single else wx.MultiChoiceDialog
-            with cls(owner,'처리할 전용 창의 탭을 선택하세요.',mode+' · 대상 선택',labels) as dialog:
+            with cls(owner,'처리할 기존 탭을 선택하세요.',mode+' · 대상 선택',labels) as dialog:
                 if not single:
-                    dialog.SetSelections(list(range(len(labels))))
+                    dialog.SetSelections([])
                 if dialog.ShowModal()==wx.ID_OK:
                     indices=[dialog.Selection] if single else dialog.GetSelections()
                     selected.update(items[i][0] for i in indices)
@@ -127,15 +126,34 @@ class Tasks:
                 wx.CallAfter(end,result,None)
         threading.Thread(target=worker,daemon=True).start()
 
+    def setup_link(self):
+        if self.busy:
+            return
+        if not bridge.register():
+            return wx.MessageBox('사용자별 연결 등록에 실패했습니다.')
+        wx.MessageBox('웨일 whale://extensions 또는 크롬 chrome://extensions 에서 개발자 모드를 켜고 '
+                      '압축해제된 확장 프로그램을 로드합니다. 열리는 Connector 폴더를 선택한 뒤 '
+                      '확장 아이콘을 눌러 ON 표시를 확인하세요.','연결 안내')
+        os.startfile(bridge.EXT)
+
+    def link_status(self):
+        def show(peers):
+            lines=[p['product']+' · 연결됨 · 확장 '+p['version']+' · 사이트 탭 '+str(p['count'])+'개'
+                   for p in peers.values()]
+            if not lines:
+                lines=['연결 없음 · 연결 안내에서 설치 후 확장 아이콘을 누르세요.']
+            wx.MessageBox(chr(10).join(lines),'기존 탭 연결 진단')
+        self.run_ui_job('연결 진단',bridge.connected,show)
+
     def ordinary(self):
         import ctypes
         active=ctypes.windll.user32.GetForegroundWindow()
         def show(rows):
             rows.sort(key=lambda t:(t['handle']!=active,not t['selected']))
             if not rows:
-                return wx.MessageBox('지원하는 탭이 없습니다. 자동 수집은 네이버 열기 또는 이카운트 열기를 이용하세요.')
+                return wx.MessageBox('지원하는 탭이 없습니다. 연결 안내를 확인하세요.')
             labels=[('● ' if t['selected'] else '')+t['name'][:95] for t in rows]
-            with wx.SingleChoiceDialog(self,'탭을 선택한 후 저장할 영역을 드래그하세요. 자동 수집은 전용 창에서 지원합니다.',
+            with wx.SingleChoiceDialog(self,'탭을 선택한 후 저장할 영역을 드래그하세요.',
                                        '기존 창 · 영역 캡처',labels) as dlg:
                 if dlg.ShowModal()!=wx.ID_OK:
                     return

@@ -2,16 +2,14 @@ import logging
 import base64
 import io
 import json
-import os
-import subprocess
+import bridge
+from bridge import StopTask
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import urlopen
-import websocket
 from PIL import Image
 from pypdf import PdfReader
-from documents import ROOT, publish, title, merge, safe
+from documents import publish, title, merge
 
 SCRIPTS = Path(__file__).parent / 'scripts'
 if not SCRIPTS.exists():
@@ -47,17 +45,11 @@ class Page:
         self.info = info
 
     def call(self, method, **params):
-        ws = websocket.create_connection(self.info['webSocketDebuggerUrl'], timeout=45, suppress_origin=True)
-        try:
-            ws.send(json.dumps(dict(id=1, method=method, params=params)))
-            while True:
-                msg = json.loads(ws.recv())
-                if msg.get('id') == 1:
-                    if 'error' in msg:
-                        raise RuntimeError('브라우저 명령 실패')
-                    return msg['result']
-        finally:
-            ws.close()
+        key,tab=self.info['id']
+        value=bridge.request(key,'call',id=tab,method=method,params=params)
+        if method=='Target.createTarget':
+            value['targetId']=(key,value['targetId'])
+        return value
 
     def js(self, expr):
         result = self.call('Runtime.evaluate', expression=expr, awaitPromise=True, returnByValue=True, userGesture=True)
@@ -120,7 +112,7 @@ class Browser:
         self.progress=lambda stage,done,total,failed:None
         self.selected=None
         self.orders_root=self.folder/'네이버 주문'
-        self.profile = ROOT / config['browser']
+        self.links=[]
         self.completed = {}
         self.errors = []
         self.finished=set()
@@ -131,26 +123,36 @@ class Browser:
         return [p for p in self.pages(domain) if self.selected is None or p.info['id'] in self.selected]
 
     def candidates(self,mode):
-        domain='ecount.com' if mode=='결의서' else 'naver.com'
-        found=[]
-        for page in self.pages(domain):
-            try:
-                if mode=='장바구니':
-                    if not host(page.info['url'],'shopping.naver.com') or 'cart' not in page.info['url'].lower():
-                        continue
-                    label='장바구니'
-                elif mode=='결의서':
-                    if not page.js("document.body && document.body.innerText.replaceAll(' ','').includes('지출결의서')"):
-                        continue
-                    label='지출결의서'
-                else:
-                    label=page.js("document.body && ("+script('batch.js','identify')+")()")
-                    if not label:
-                        continue
-                found.append((page.info['id'],label+' · '+page.info.get('title','')[:72]))
-            except Exception as exc:
-                self.diagnose('주문 탭 확인',exc)
-        return found
+        peers=bridge.connected()
+        if not peers:
+            raise StopTask('연결된 브라우저가 없습니다. 연결 안내를 열어 확장 아이콘을 확인하세요.')
+        return [((key,row['id']),row['label']) for key in peers
+                for row in bridge.request(key,'list',mode=mode)]
+
+    def perform(self,mode,selection,retry=False):
+        if not selection:
+            raise StopTask('작업할 탭을 선택하세요.')
+        if retry and selection!=self.selected:
+            raise StopTask('다른 탭은 새 작업으로 실행하세요.')
+        self.selected=selection
+        restore=False
+        try:
+            for key in sorted({k for k,_ in selection}):
+                self.links.append(key)
+                bridge.request(key,'begin',ids=[i for k,i in selection if key==k])
+            if mode=='결의서':
+                self.expenses()
+            else:
+                self.collect(mode,retry)
+            self.pages()
+            restore=not self.errors
+        finally:
+            for key in self.links:
+                try:
+                    bridge.request(key,'end',restore=restore)
+                except StopTask:
+                    logging.warning('연결 해제 실패')
+            self.links=[]
 
     def bundle(self,number):
         files=[v for k,v in self.completed.items() if k[0]==number and k[1]!='합본']
@@ -160,77 +162,35 @@ class Browser:
             self.completed[number,'합본']=result
             self.report(result)
 
-    def endpoint(self):
-        port = int((self.profile / 'DevToolsActivePort').read_text().splitlines()[0])
-        return f'http://127.0.0.1:{port}'
-
-    def pages(self, domain=None):
-        with urlopen(self.endpoint()+'/json/list', timeout=3) as stream:
-            return [Page(t) for t in json.load(stream) if t['type']=='page' and
-                    (not domain or host(t['url'],domain))]
+    def pages(self,domain=None):
+        pages=[]
+        for key in self.links:
+            for info in bridge.request(key,'pages'):
+                if domain and not host(info['url'],domain):
+                    continue
+                info['id']=(key,info['id'])
+                if info.get('openerId'):
+                    info['openerId']=(key,info['openerId'])
+                pages.append(Page(info))
+        return pages
 
     def diagnose(self,stage,exc):
         cause=getattr(exc,'reason',exc)
         logging.warning('%s · %s · 원인 %s · 코드 %s',stage,type(exc).__name__,
                         type(cause).__name__,getattr(cause,'errno',None))
 
-    def connect(self,cart=False):
-        try:
-            self.pages()
-            return
-        except (OSError,ValueError,IndexError) as exc:
-            self.diagnose('전용 브라우저 연결',exc)
-        self.launch('https://shopping.naver.com/cart' if cart else 'https://pay.naver.com/')
-        def ready():
-            try:
-                self.pages()
-                return True
-            except (OSError,ValueError,IndexError):
-                return False
-        try:
-            wait(ready,12)
-            logging.info('전용 브라우저 재연결 성공')
-        except TimeoutError:
-            raise ValueError('전용 브라우저 연결 실패 · 업무 창을 닫고 네이버 열기를 눌러 주세요.')
-
     def collect(self,mode,retry=False):
-        if not retry or not hasattr(self,'finished'):
+        if not retry:
             self.finished=set()
             self.pending=set()
             self.choices={}
-        for attempt in range(4):
-            self.errors=[]
-            self.progress(f"수집 {attempt+1}차",0,0,0)
-            self.stage='브라우저 연결'
-            try:
-                self.connect(mode=='장바구니')
-                self.stage='대상 화면'
-                if mode=='장바구니':
-                    self.cart()
-                else:
-                    self.orders(mode)
-            except Exception as exc:
-                self.diagnose(self.stage,exc)
-                if isinstance(exc,ValueError) and self.stage in ('브라우저 연결','대상 화면') and not self.pending:
-                    raise
-                self.errors.append(self.stage)
-            if not self.errors:
-                break
-            if attempt<3:
-                logging.info('실패 항목 재시도 %d/3 · %s',attempt+1,self.errors[0])
-                time.sleep(attempt+1)
+        self.errors=[]
+        self.progress('선택 탭 확인',0,0,0)
+        if mode=='장바구니':
+            self.cart()
+        else:
+            self.orders(mode)
         logging.info('처리 결과 · 저장 %d · 실패 %d',len(self.completed),len(self.errors))
-
-    def launch(self, url):
-        paths = {'Chrome':'Google/Chrome/Application/chrome.exe','Whale':'Naver/Naver Whale/Application/whale.exe',
-                 'Edge':'Microsoft/Edge/Application/msedge.exe'}
-        for key in ('ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA'):
-            exe = Path(os.getenv(key,''))/paths[self.config['browser']]
-            if exe.is_file():
-                subprocess.Popen([str(exe),'--user-data-dir='+str(self.profile),'--remote-debugging-port=0',
-                                  '--no-first-run','--no-default-browser-check',url])
-                return
-        raise ValueError('설정에서 설치된 브라우저를 선택하세요.')
 
     def save_once(self, key, dest, produce):
         if key not in self.completed or not self.completed[key].is_file():
@@ -271,6 +231,8 @@ class Browser:
                         if (number,item) not in self.finished:
                             self.report(path)
                             self.finished.add((number,item))
+                    except StopTask:
+                        raise
                     except Exception as exc:
                         self.diagnose('상품 사진',exc)
                         self.errors.append('상품 사진 '+str(len(seen)))
@@ -303,7 +265,7 @@ class Browser:
         pages=[p for p in self.sources('naver.com') if 'cart' in p.info['url'].lower() and host(p.info['url'],'shopping.naver.com')]
         pages.sort(key=lambda p:not p.js("document.visibilityState==='visible'"))
         if not pages:
-            raise ValueError('업무 브라우저에서 장바구니를 열어 주세요.')
+            raise ValueError('기존 탭에서 장바구니를 열어 주세요.')
         self.stage='장바구니 로딩'
         wait(lambda:pages[0].js("document.readyState!=='loading' && !!document.querySelector('[role=checkbox],input[type=checkbox],[data-shp-area-id=pdselect]')"))
         self.images(pages[0], '장바구니_'+self.session, True)
@@ -330,10 +292,14 @@ class Browser:
         self.stage='영수증 상세'
         before={p.info['id'] for p in self.pages()}
         clicked=menu.js("""(href=>{const a=[...document.links].find(a=>a.href===href);
-          if(!a)return false;a.click();return true})("""+json.dumps(href)+')')
+          if(!a)return false;
+          const prior=a.getAttribute('rel'),target=a.getAttribute('target');
+          try{a.rel='opener';a.target='_blank';a.click();return true}
+          finally{if(prior===null)a.removeAttribute('rel');else a.rel=prior;
+          if(target===null)a.removeAttribute('target');else a.target=target}})("""+json.dumps(href)+')')
         if not clicked:
             raise ValueError('영수증 링크 없음')
-        target=wait(lambda:next((p for p in self.pages('pay.naver.com') if p.info['url']==href and
+        target=wait(lambda:next((p for p in self.pages('pay.naver.com') if p.info['url']==href and p.info.get('openerId')==menu.info['id'] and
                                   (p.info['id'] not in before or p.info['id']==menu.info['id'])),None))
         target.new=target.info['id'] not in before
         wait(lambda:target.js("document.readyState==='complete' && document.body.innerText.includes('PDF')"))
@@ -380,6 +346,8 @@ class Browser:
                 self.report(self.save_once(key,path,lambda:data))
                 if target.new:
                     target.call('Page.close')
+            except StopTask:
+                raise
             except Exception as exc:
                 self.diagnose(self.stage,exc)
                 self.errors.append(f'{self.stage} {i}')
@@ -393,6 +361,8 @@ class Browser:
                     number=page.js("document.body && "+identify)
                     if number:
                         targets.setdefault(number,page)
+                except StopTask:
+                    raise
                 except Exception as exc:
                     self.diagnose('주문 탭 확인',exc)
             return targets
@@ -400,7 +370,7 @@ class Browser:
             try:
                 wait(discover,4)
             except TimeoutError:
-                raise ValueError('업무 브라우저에서 주문상세를 열어 주세요.')
+                raise ValueError('기존 탭에서 주문상세를 열어 주세요.')
         if not self.pending:
             self.pending={(n,kind) for n in targets for kind in
                           (['사진','영수증'] if mode=='함께' else ['영수증'])}
@@ -421,6 +391,8 @@ class Browser:
                         self.receipt(page,number,'자동' if mode=='함께' else mode)
                     if len(self.errors)==before:
                         self.pending.remove(key)
+                except StopTask:
+                    raise
                 except Exception as exc:
                     self.diagnose(self.stage,exc)
                     self.errors.append(self.stage)
@@ -430,6 +402,8 @@ class Browser:
             elif mode=='함께':
                 try:
                     self.bundle(number)
+                except StopTask:
+                    raise
                 except Exception as exc:
                     self.diagnose('주문 합본',exc)
                     self.pending.add((number,'합본'))
@@ -504,8 +478,10 @@ class Browser:
                 self.completed[key]=merge(files,self.folder/name/(name+'.pdf'))
                 self.report(self.completed[key])
                 ref.call('Page.close')
+            except StopTask:
+                raise
             except Exception:
                 self.errors.append(f'결의서 {count} · 참조 문서와 첨부를 확인해 주세요.')
             self.progress('결의서',count,len(self.selected or []),len(self.errors))
         if not count:
-            raise ValueError('업무 브라우저에서 지출결의서를 열어 주세요.')
+            raise ValueError('기존 탭에서 지출결의서를 열어 주세요.')

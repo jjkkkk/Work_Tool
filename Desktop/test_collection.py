@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright
 from pypdf import PdfReader, PdfWriter
 os.environ.setdefault("LOCALAPPDATA",tempfile.gettempdir())
 from browser import Browser
+from test_connector import launch,ready
 
 
 class Collection(unittest.TestCase):
@@ -23,10 +24,9 @@ class Collection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw, ThreadPoolExecutor(1) as worker:
             root=Path(folder)
             web=Browser(dict(browser='Chrome',folder=folder,aliases='활동=과학'),lambda path:None)
-            web.profile=root/'profile'
             web.session='sample'
-            context=pw.chromium.launch_persistent_context(str(web.profile),executable_path='/usr/lib/chromium/chromium',
-                                                        args=['--no-sandbox','--remote-debugging-port=0'])
+            context=launch(pw,root)
+            ready(context)
             def serve(route):
                 url=route.request.url
                 if url.endswith('.pdf'):
@@ -64,10 +64,10 @@ class Collection(unittest.TestCase):
             def selected():
                 available=web.candidates('자동')
                 self.assertEqual(len(available),2)
-                web.selected={key for key,label in available if label.startswith('1234567890')}
-                self.assertEqual(len(web.selected),1)
-                web.collect('자동')
-            for task in [web.expenses,selected]:
+                chosen={key for key,label in available if '1234567890' in label}
+                self.assertEqual(len(chosen),1)
+                web.perform('자동',chosen)
+            for task in [lambda:web.perform('결의서',{i for i,_ in web.candidates('결의서')}),selected]:
                 future=worker.submit(task)
                 while not future.done():
                     first.wait_for_timeout(100)

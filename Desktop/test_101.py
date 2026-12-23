@@ -38,25 +38,22 @@ class Regression(unittest.TestCase):
     def web(self):
         return Browser(dict(folder='.',browser='Chrome'),Mock())
 
-    def test_reconnect(self):
+    def test_no_launch(self):
         web=self.web()
-        web.pages=Mock(side_effect=[ConnectionRefusedError(),[]])
-        web.launch=Mock()
-        web.connect(True)
-        web.launch.assert_called_once_with('https://shopping.naver.com/cart')
+        self.assertFalse(hasattr(web,'launch'))
+        self.assertFalse(hasattr(web,'connect'))
+        with self.assertRaises(ValueError):
+            web.perform('함께',set())
 
-    @patch('browser.time.sleep')
-    def test_retry(self,sleep):
+    def test_no_automatic_retry(self):
+        from bridge import StopTask
         web=self.web()
         tab=Mock()
         tab.js.return_value='123456789'
         web.pages=Mock(return_value=[tab])
-        web.images=Mock()
-        web.receipt=Mock(side_effect=[TimeoutError()]*4+[None])
-        web.collect('함께')
-        self.assertEqual(web.receipt.call_count,4)
-        self.assertTrue(web.errors)
-        web.collect('함께',True)
-        self.assertFalse(web.errors)
+        web.images=Mock(side_effect=StopTask('인증'))
+        web.receipt=Mock()
+        with self.assertRaises(StopTask):
+            web.collect('함께')
+        web.receipt.assert_not_called()
         web.images.assert_called_once()
-        self.assertEqual(sleep.call_count,3)

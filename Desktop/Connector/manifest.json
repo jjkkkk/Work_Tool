@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "업무도구 · 기존 탭 연결",
+  "version": "1.2.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArUugxoy1mYyoIpkZZXV8l8XutAFmMpWdD5/c+kxw9gMZob2HDre6EC8TtpSAsp/94tpx7JUR6p1Um12ziElLNY4E/TujPw+9mqPJtMYBK/QPGG8TmYisgz55Iqb6s6h7+DBHlo3rre5o8/ohFuhy6yP8fSg+2NxKHhpXMkJa+8MnAi4wH279Vff5+7TPAagGABdAKD9IJ5gsN2fYUUaYbfT6iG2CpDNTv94QX+2HysnIef3x6LASWLexgmP+V6n9zPHDp20LgAJjaRoLSggIXWihHEf3sXvS5hec5MhBhtV4afNrfXiz/jNi91QFGYfY/A2Y70BR1ltjkasyYKRldQIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "scripting",
+    "debugger"
+  ],
+  "host_permissions": [
+    "https://*.shopping.naver.com/*",
+    "https://*.pay.naver.com/*",
+    "https://*.ecount.com/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "업무도구 연결 확인"
+  }
+}
