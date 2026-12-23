@@ -115,8 +115,6 @@ class PdfPreview(wx.Dialog):
             return control
         self.margin=spin('이미지 여백 (mm)',0,60,margin)
         self.scale=spin('이미지 너비 (%)',40,100,100)
-        self.gauge=wx.Gauge(panel,range=100,size=(-1,9))
-        outer.Add(self.gauge,0,wx.EXPAND|wx.LEFT|wx.RIGHT,14)
         self.status=wx.StaticText(self,label='준비 중',size=(310,45))
         left.Add(self.status,0,wx.TOP,10)
         line=row()
@@ -277,6 +275,7 @@ class Main(controls.Tasks,wx.Frame):
                     if isinstance(w,wx.Dialog) and w.IsModal():
                         w.EndModal(wx.ID_CANCEL)
             wx.CallLater(300,dismiss)
+            activity.record("장바구니",True,"검사",[])
             controls.history(self)
             self.progress('검사',1,2,0)
             assert self.gauge.GetValue()==50
