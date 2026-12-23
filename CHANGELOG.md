@@ -1,5 +1,7 @@
 # WorkToolkit 변경 내역
 
+- [Desktop 1.1.0](https://github.com/jjkkkk/Work_Tool/releases/tag/desktop-v1.1.0) — 기존 창 영역 캡처, 대상 탭 선택, 주문별 합본, 진행률, 작업 관리, 진단 ZIP 미리보기 및 자동 업데이트와 복구.
+
 - [Desktop 1.0.1](https://github.com/jjkkkk/Work_Tool/releases/tag/desktop-v1.0.1) — 전용 브라우저 연결 복구, 수집 실패 최대 3회 재시도와 진단, 주문별 A4 배치, 저장 전 PDF 미리보기 및 순서·여백 편집.
 
 - [Desktop 1.0.0](https://github.com/jjkkkk/Work_Tool/releases/tag/desktop-v1.0.0) — Windows 독립 실행판 첫 배포. 네이버 선택 상품·주문 PNG와 사업자별 영수증, 이카운트 문서 일괄 수집, 약칭, PDF 책갈피와 설정 복구 지원.
