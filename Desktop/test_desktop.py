@@ -1,6 +1,5 @@
 import tempfile
 import os
-import sys
 import unittest
 from pathlib import Path
 from zipfile import ZipFile

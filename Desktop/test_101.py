@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 os.environ.setdefault('LOCALAPPDATA',tempfile.gettempdir())
 from documents import merge, Image, PdfReader

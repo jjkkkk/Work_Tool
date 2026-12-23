@@ -47,8 +47,6 @@ class Page:
     def call(self, method, **params):
         key,tab=self.info['id']
         value=bridge.request(key,'call',id=tab,method=method,params=params)
-        if method=='Target.createTarget':
-            value['targetId']=(key,value['targetId'])
         return value
 
     def js(self, expr):
@@ -441,6 +439,7 @@ class Browser:
                     def download():
                         encoded=target.js("""(async url=>{
                           const r=await fetch(url,{credentials:'same-origin',redirect:'error'});
+                          if([401,403].includes(r.status)||r.headers.get('Content-Type')?.includes('text/html'))return null;
                           if(!r.ok)throw Error();
                           const blob=await r.blob();
                           if(blob.size>50000000)throw Error();
@@ -449,6 +448,8 @@ class Browser:
                             reader.onerror=reject;reader.readAsDataURL(blob);
                           })
                         })("""+json.dumps(url)+')')
+                        if not encoded:
+                            raise StopTask('첨부 인증 상태를 확인할 수 없어 중단했습니다.')
                         data=base64.b64decode(encoded)
                         if not PdfReader(io.BytesIO(data)).pages:
                             raise ValueError('빈 첨부')
@@ -465,8 +466,17 @@ class Browser:
                 })()""")
                 if not host(reference,'ecount.com'):
                     raise ValueError('참조 기안 확인 필요')
-                ref_id=page.call('Target.createTarget',url=reference)['targetId']
-                ref=wait(lambda:next((p for p in self.pages('ecount.com') if p.info['id']==ref_id),None))
+                page.call('Expect.reference',url=reference)
+                opened=page.js("""(url=>{
+                    if(![...document.links].some(a=>a.href===url))return false;
+                    const link=document.createElement('a');
+                    link.href=url;link.target='_blank';link.rel='noopener';
+                    link.click();return true;
+                })("""+json.dumps(reference)+')')
+                if not opened:
+                    raise StopTask('참조 링크가 변경되어 중단했습니다.')
+                ref=wait(lambda:next((p for p in self.pages('ecount.com')
+                    if p.info.get('openerId')==page.info['id'] and p.info['url']==reference),None))
                 wait(lambda:ref.js("document.readyState==='complete' && document.body.innerText.includes('제목')"))
                 collect(ref,'참조기안서')
                 if len(files)!=4 or '첨부' not in files[1].stem or '첨부' not in files[3].stem:

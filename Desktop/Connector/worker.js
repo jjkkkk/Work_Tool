@@ -137,6 +137,12 @@ async function pages(){
 }
 async function call(id,method,params){
   const t=await verify(id);
+  if(method==='Expect.reference'){
+    if(t.kind!=='결의서'||!allowed(params.url)||!/(^|\.)ecount\.com$/.test(new URL(params.url).hostname))auth();
+    const before=(await chrome.tabs.query({})).map(t=>t.id);
+    task.expected={parent:id,url:params.url,before,until:Date.now()+12000};
+    return {};
+  }
   if(method==='Expect.menu'||method==='Expect.detail'){
     if(!/(^|\.)pay\.naver\.com$/.test(new URL(t.url).hostname))auth();
     if(params.url&&new URL(params.url).origin!==new URL(t.url).origin)auth();
@@ -155,12 +161,6 @@ async function call(id,method,params){
     task.attached.delete(id);
     await chrome.tabs.remove(id);
     return {};
-  }
-  if(method==='Target.createTarget'){
-    if(!allowed(params.url)||!/(^|\.)ecount\.com$/.test(new URL(params.url).hostname)||t.kind!=='결의서')auth();
-    const tab=await chrome.tabs.create({windowId:t.win,openerTabId:id,url:params.url,active:false});
-    task.created.set(tab.id,{parent:id,url:params.url});
-    return {targetId:tab.id};
   }
   if(!['Runtime.evaluate','Page.captureScreenshot','Page.printToPDF'].includes(method))auth();
   if(!task.attached.has(id)){
