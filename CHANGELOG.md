@@ -1,5 +1,7 @@
 # WorkToolkit 변경 내역
 
+- [Desktop 1.2.0](https://github.com/jjkkkk/Work_Tool/releases/tag/desktop-v1.2.0) — 기존 탭 선택, 작업별 필터, 연결 자가진단 및 완료 후 활성 탭 복원. 전용 창과 자동 수집 재시도 제거. 첫 사용 시 Connector 등록 필요.
+
 - [Desktop 1.1.0](https://github.com/jjkkkk/Work_Tool/releases/tag/desktop-v1.1.0) — 기존 창 영역 캡처, 대상 탭 선택, 주문별 합본, 진행률, 작업 관리, 진단 ZIP 미리보기 및 자동 업데이트와 복구.
 
 - [Desktop 1.0.1](https://github.com/jjkkkk/Work_Tool/releases/tag/desktop-v1.0.1) — 전용 브라우저 연결 복구, 수집 실패 최대 3회 재시도와 진단, 주문별 A4 배치, 저장 전 PDF 미리보기 및 순서·여백 편집.
