@@ -30,6 +30,7 @@ jobs:
           Start-Sleep 10
           if (!(Get-Process pythonw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*unpacked*' -and $_.MainWindowTitle -like '*WorkToolkit Desktop*' })) { throw 'Startup failed' }
       - name: Test connector with synthetic pages
+        timeout-minutes: 4
         shell: pwsh
         run: |
           python -m pip install playwright pypdf==6.6.2 pillow==11.3.0
@@ -37,6 +38,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           $env:WT_TEST_EXT=(Resolve-Path unpacked/Connector).Path
           cd Desktop
+          node test_worker.cjs
+          if ($LASTEXITCODE) { exit 1 }
           python -m unittest test_connector test_desktop test_collection test_101 test_110
           if ($LASTEXITCODE) { exit 1 }
       - name: Upload to desktop release

@@ -32,7 +32,7 @@ def wait(get, seconds=10):
         if result:
             return result
         time.sleep(.25)
-    raise TimeoutError('화면이나 파일이 준비되지 않았습니다.')
+    raise StopTask('화면 상태를 확인할 수 없어 중단했습니다. 직접 탭을 확인하세요.')
 
 
 def host(url, domain):
@@ -283,24 +283,22 @@ class Browser:
         if result:
             return result
         opener='('+script('receipt-detail.js','openReceiptMenu')+')()'
-        def open_or_ready():
-            return find() or page.js(opener)
-        wait(open_or_ready,5)
+        page.call('Expect.menu')
+        if not page.js(opener):
+            raise StopTask('영수증 발급 메뉴를 찾지 못해 작업을 중단했습니다.')
         return wait(find,15)
 
     def detail(self, menu, href):
         self.stage='영수증 상세'
         before={p.info['id'] for p in self.pages()}
+        menu.call('Expect.detail',url=href)
         clicked=menu.js("""(href=>{const a=[...document.links].find(a=>a.href===href);
           if(!a)return false;
-          const prior=a.getAttribute('rel'),target=a.getAttribute('target');
-          try{a.rel='opener';a.target='_blank';a.click();return true}
-          finally{if(prior===null)a.removeAttribute('rel');else a.rel=prior;
-          if(target===null)a.removeAttribute('target');else a.target=target}})("""+json.dumps(href)+')')
+          a.click();return true})( """+json.dumps(href)+')')
         if not clicked:
-            raise ValueError('영수증 링크 없음')
+            raise StopTask('영수증 링크를 확인할 수 없어 중단했습니다.')
         target=wait(lambda:next((p for p in self.pages('pay.naver.com') if p.info['url']==href and p.info.get('openerId')==menu.info['id'] and
-                                  (p.info['id'] not in before or p.info['id']==menu.info['id'])),None))
+                                  p.info['id'] not in before),None))
         target.new=target.info['id'] not in before
         wait(lambda:target.js("document.readyState==='complete' && document.body.innerText.includes('PDF')"))
         return target
@@ -367,10 +365,7 @@ class Browser:
                     self.diagnose('주문 탭 확인',exc)
             return targets
         if not discover():
-            try:
-                wait(discover,4)
-            except TimeoutError:
-                raise ValueError('기존 탭에서 주문상세를 열어 주세요.')
+            wait(discover,4)
         if not self.pending:
             self.pending={(n,kind) for n in targets for kind in
                           (['사진','영수증'] if mode=='함께' else ['영수증'])}

@@ -93,7 +93,11 @@ async function begin(ids){
   }
 }
 chrome.tabs.onCreated.addListener(t=>{
-  if(task&&task.tabs.has(t.openerTabId))task.created.set(t.id,t.openerTabId);
+  const exp=task?.expected;
+  if(!exp||Date.now()>exp.until)return;
+  if(t.openerTabId===exp.parent||(!t.openerTabId&&exp.url)){
+    task.created.set(t.id,exp);
+  }
 });
 chrome.tabs.onUpdated.addListener((id,change)=>{
   if(task?.tabs.has(id)&&change.url&&change.url!==task.tabs.get(id).url)task.blocked=true;
@@ -104,14 +108,18 @@ chrome.tabs.onRemoved.addListener(id=>{
 });
 async function pages(){
   if(!task||task.blocked)auth();
-  for(const [id,parent] of task.created){
+  for(const [id,{parent,url}] of task.created){
     const t=await chrome.tabs.get(id).catch(()=>null);
-    if(!t||t.pendingUrl||!t.url)continue;
+    if(!t||t.pendingUrl)continue;
+    if(!t.url)continue;
     if(t.status!=='complete'||t.url==='about:blank')continue;
     if(!allowed(t.url))auth();
+    if(url&&t.url!==url)auth();
+    if(!url&&!/(^|\.)pay\.naver\.com$/.test(new URL(t.url).hostname))auth();
     const p=await probe(id).catch(()=>null);
     if(!p||!['영수증','기안','결의서'].includes(p.kind))auth();
     if(p.kind==='영수증'&&!task.tabs.get(parent)?.url.includes('pay.naver.com'))auth();
+    task.expected=null;
     p.openerId=parent;
     task.tabs.set(id,p);
     task.created.delete(id);
@@ -122,6 +130,12 @@ async function pages(){
 }
 async function call(id,method,params){
   const t=await verify(id);
+  if(method==='Expect.menu'||method==='Expect.detail'){
+    if(!/(^|\.)pay\.naver\.com$/.test(new URL(t.url).hostname))auth();
+    if(params.url&&new URL(params.url).origin!==new URL(t.url).origin)auth();
+    task.expected={parent:id,url:params.url,until:Date.now()+12000};
+    return {};
+  }
   if(method==='Page.bringToFront'){
     await chrome.tabs.update(id,{active:true});
     task.touched.add(id);
@@ -137,7 +151,7 @@ async function call(id,method,params){
   if(method==='Target.createTarget'){
     if(!allowed(params.url)||!/(^|\.)ecount\.com$/.test(new URL(params.url).hostname)||t.kind!=='결의서')auth();
     const tab=await chrome.tabs.create({windowId:t.win,openerTabId:id,url:params.url,active:false});
-    task.created.set(tab.id,id);
+    task.created.set(tab.id,{parent:id,url:params.url});
     return {targetId:tab.id};
   }
   if(!['Runtime.evaluate','Page.captureScreenshot','Page.printToPDF'].includes(method))auth();
@@ -148,6 +162,7 @@ async function call(id,method,params){
   }
   const result=await chrome.debugger.sendCommand({tabId:id},method,params);
   if(task.blocked)auth();
+  if(method==='Page.printToPDF'||method==='Page.captureScreenshot'||params.awaitPromise)await verify(id);
   return result;
 }
 async function run(m){
